@@ -1,0 +1,18 @@
+import { Platform } from 'react-native';
+
+export const API = process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'android' ? 'http://10.0.2.2:3000/api' : 'http://localhost:3000/api');
+export type EventSummary = { id: string; title: string; venue_name: string; starts_at: string; currency: string };
+export type TicketType = { id: string; name: string; price: string; available: number; sale_starts_at: string; sale_ends_at: string };
+export type EventDetail = EventSummary & { description: string | null; ticketTypes: TicketType[] };
+export type Booking = { id: string; status: string; total_amount: string; expires_at: string; items: { ticket_type_name: string; quantity: number; unit_price: string }[]; tickets: { code: string; status: string }[] };
+
+export async function api<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
+  const response = await fetch(`${API}${path}`, {
+    method,
+    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await response.json();
+  if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(', ') : data.message ?? `HTTP ${response.status}`);
+  return data as T;
+}

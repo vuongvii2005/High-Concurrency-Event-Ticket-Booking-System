@@ -1,0 +1,24 @@
+import 'dotenv/config';
+import type { DataSourceOptions } from 'typeorm';
+import { Booking, BookingItem, Event, Payment, Ticket, TicketType, User } from './entities.js';
+import { InitialSchema1765680000000 } from './migrations/1765680000000-InitialSchema.js';
+
+export function databaseOptions(): Extract<DataSourceOptions, { type: 'postgres' }> {
+  const password = process.env.DB_PASSWORD;
+  const port = Number(process.env.DB_PORT ?? 5432);
+  if (!password) throw new Error('DB_PASSWORD is required in the environment or backend/.env');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('DB_PORT must be a valid port');
+
+  return {
+    type: 'postgres',
+    host: process.env.DB_HOST ?? 'localhost',
+    port,
+    database: process.env.DB_NAME ?? 'eventhub',
+    username: process.env.DB_USER ?? 'eventhub_app',
+    password,
+    entities: [User, Event, TicketType, Booking, BookingItem, Payment, Ticket],
+    migrations: [InitialSchema1765680000000],
+    synchronize: false,
+    migrationsRun: false,
+  };
+}
