@@ -64,7 +64,7 @@ export class EventsService {
     const rows = await this.db.query("SELECT id,slug,title,description,venue_name,starts_at,ends_at,currency,sales_paused,now() AS server_time FROM events WHERE id=$1 AND status='published'", [id]);
     if (!rows[0]) throw new NotFoundException('Event not found');
     const ticketTypes = await this.db.query('SELECT id,name,price,capacity-held_count-sold_count AS available,sale_starts_at,sale_ends_at FROM ticket_types WHERE event_id=$1 ORDER BY price', [id]);
-    return { ...rows[0], ticketTypes };
+    return { ...rows[0], ticketTypes, updates: await this.updates(this.db.manager, id) };
   }
   async mine(actor: Actor) {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
@@ -92,7 +92,7 @@ export class EventsService {
     const ends = date(body.saleEndsAt, 'saleEndsAt');
     if (capacity === 0 || ends <= starts) throw new BadRequestException('Invalid ticket sale');
     return this.db.transaction(async (manager) => {
-      const event = await this.owned(actor, eventId, manager, true);
+      const event = await this.owned(actor, eventId, manager, 'FOR UPDATE');
       if (event.status !== 'draft') throw new BadRequestException('Ticket classes can only be added to draft events');
       if (starts >= event.starts_at) throw new BadRequestException('Cần mở bán trước giờ diễn ra sự kiện.');
       const [ticket] = await manager.query(
@@ -107,7 +107,7 @@ export class EventsService {
 
   async publish(actor: Actor, id: string) {
     return this.db.transaction(async (manager) => {
-      const event = await this.owned(actor, id, manager, true);
+      const event = await this.owned(actor, id, manager, 'FOR UPDATE');
       if (event.status !== 'draft') throw new BadRequestException('Event is not a draft');
       const [updated] = await manager.query(
         `WITH published AS (
@@ -126,16 +126,98 @@ export class EventsService {
     const { paused } = fields(input);
     if (typeof paused !== 'boolean') throw new BadRequestException('Invalid sales state');
     return this.db.transaction(async (manager) => {
-      const event = await this.owned(actor, id, manager, true);
+      const event = await this.owned(actor, id, manager, 'FOR UPDATE');
       if (event.status !== 'published') throw new ConflictException('Chỉ thay đổi mở bán cho sự kiện đã công bố.');
       await manager.query('UPDATE events SET sales_paused=$2, updated_at=now() WHERE id=$1', [id, paused]);
       return { sales_paused: paused };
     });
   }
 
+  private updates(manager: EntityManager, id: string) {
+    return manager.query(
+      `SELECT id,kind,message,created_at FROM event_updates WHERE event_id=$1
+       ORDER BY created_at DESC,id DESC LIMIT 5`, [id],
+    );
+  }
+
+  async announce(actor: Actor, id: string, input: unknown) {
+    const { message, description } = fields(input);
+    const text = stringField(message, 'message', 1000);
+    if (description !== undefined && (typeof description !== 'string' || description.length > 10000)) {
+      throw new BadRequestException('Invalid description');
+    }
+    return this.db.transaction(async (manager) => {
+      const event = await this.owned(actor, id, manager, 'FOR UPDATE');
+      if (event.status !== 'published') throw new ConflictException('Sự kiện không còn mở cho cập nhật.');
+      const [last] = await this.updates(manager, id);
+      if (last?.message === text && (description === undefined || description === event.description)) return last;
+      if (description !== undefined) {
+        await manager.query('UPDATE events SET description=$2,updated_at=now() WHERE id=$1', [id, description]);
+      }
+      const [entry] = await manager.query(
+        `INSERT INTO event_updates(event_id,author_id,kind,message) VALUES ($1,$2,'notice',$3)
+         RETURNING id,kind,message,created_at`, [id, actor.id, text],
+      );
+      return entry;
+    });
+  }
+
+  async cancel(actor: Actor, id: string, input: unknown) {
+    const { confirmTitle, reason } = fields(input);
+    const message = stringField(reason, 'reason', 1000);
+    return this.db.transaction(async (manager) => {
+      const event = await this.owned(actor, id, manager, 'FOR UPDATE');
+      if (confirmTitle !== event.title) throw new BadRequestException('Tên sự kiện chưa khớp.');
+      if (event.status === 'cancelled') return { status: 'cancelled' };
+      if (event.status !== 'published') throw new ConflictException('Chỉ hủy sự kiện đã công bố.');
+
+      // The event lock blocks admissions and new holds. Wait for in-flight payments and expirations first.
+      await manager.query(
+        "SELECT id FROM bookings WHERE event_id=$1 AND status IN ('held','confirmed') ORDER BY id FOR UPDATE", [id],
+      );
+      const [blocked] = await manager.query(
+        `SELECT starts_at<=clock_timestamp() OR
+           EXISTS (SELECT 1 FROM booking_items i JOIN tickets t ON t.booking_item_id=i.id
+                   WHERE i.event_id=$1 AND t.status='used') AS started,
+           EXISTS (SELECT 1 FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id
+                   AND p.status='succeeded' AND p.provider='simulated'
+                   WHERE b.event_id=$1 AND b.status='confirmed' AND p.id IS NULL)
+           OR EXISTS (SELECT 1 FROM payments p JOIN bookings b ON b.id=p.booking_id
+                      WHERE b.event_id=$1 AND (p.provider<>'simulated' OR p.status='pending')) AS unsupported
+         FROM events WHERE id=$1`, [id],
+      );
+      if (blocked.started) throw new ConflictException('Sự kiện đã bắt đầu hoặc đã có khách vào cửa.');
+      if (blocked.unsupported) throw new ConflictException('Cần đối soát thanh toán trước khi hủy.');
+
+      await manager.query(
+        `UPDATE ticket_types tt SET held_count=held_count-s.held, sold_count=sold_count-s.sold,updated_at=now()
+         FROM (SELECT i.ticket_type_id,
+                 sum(CASE WHEN b.status='held' THEN i.quantity ELSE 0 END)::int AS held,
+                 sum(CASE WHEN b.status='confirmed' THEN i.quantity ELSE 0 END)::int AS sold
+               FROM bookings b JOIN booking_items i ON i.booking_id=b.id
+               WHERE b.event_id=$1 GROUP BY i.ticket_type_id) s WHERE tt.id=s.ticket_type_id`, [id],
+      );
+      await manager.query(
+        `UPDATE tickets t SET status='void' FROM booking_items i
+         WHERE i.event_id=$1 AND t.booking_item_id=i.id AND t.status='valid'`, [id],
+      );
+      await manager.query(
+        `UPDATE payments p SET status='refunded' FROM bookings b
+         WHERE b.event_id=$1 AND p.booking_id=b.id AND p.status='succeeded' AND p.provider='simulated'`, [id],
+      );
+      await manager.query(
+        `UPDATE bookings SET status=CASE WHEN status='held' AND expires_at<=now() THEN 'expired' ELSE 'cancelled' END,
+         updated_at=now() WHERE event_id=$1 AND status IN ('held','confirmed')`, [id],
+      );
+      await manager.query("UPDATE events SET status='cancelled',sales_paused=false,updated_at=now() WHERE id=$1", [id]);
+      await manager.query("INSERT INTO event_updates(event_id,author_id,kind,message) VALUES ($1,$2,'cancelled',$3)", [id, actor.id, message]);
+      return { status: 'cancelled' };
+    });
+  }
+
   async checkIn(actor: Actor, id: string, input: unknown) {
     return this.db.transaction(async (manager) => {
-      const event = await this.owned(actor, id, manager);
+      const event = await this.owned(actor, id, manager, 'FOR SHARE');
       const code = stringField(fields(input).code, 'code', 64);
       if (event.status !== 'published' || !uuid.test(code)) return { result: 'invalid' };
 
@@ -188,7 +270,10 @@ export class EventsService {
          FROM ticket_types tt WHERE tt.event_id = $1 ORDER BY tt.price, tt.name`, [id],
       );
       const orders = await this.orders(manager, id, status, pageSize + 1, (Number(page) - 1) * pageSize);
-      return { sales_paused: event.sales_paused, ticketTypes, orders: orders.slice(0, pageSize), hasNext: orders.length > pageSize };
+      return {
+        status: event.status, description: event.description, updates: await this.updates(manager, id),
+        sales_paused: event.sales_paused, ticketTypes, orders: orders.slice(0, pageSize), hasNext: orders.length > pageSize,
+      };
     });
   }
 
@@ -212,12 +297,12 @@ export class EventsService {
     });
   }
 
-  private async owned(actor: Actor, id: string, manager: EntityManager, write = false):
-    Promise<{ status: string; starts_at: Date; sales_paused: boolean }> {
+  private async owned(actor: Actor, id: string, manager: EntityManager, lock: 'FOR SHARE' | 'FOR UPDATE' | '' = ''):
+    Promise<{ title: string; description: string | null; status: string; starts_at: Date; sales_paused: boolean }> {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
     if (!uuid.test(id)) throw new BadRequestException('Invalid event ID');
     const rows = await manager.query(
-      `SELECT organizer_id,status,starts_at,sales_paused FROM events WHERE id=$1 FOR ${write ? 'UPDATE' : 'SHARE'}`, [id],
+      `SELECT organizer_id,title,description,status,starts_at,sales_paused FROM events WHERE id=$1 ${lock}`, [id],
     );
     if (!rows[0]) throw new NotFoundException('Event not found');
     if (actor.role !== 'ADMIN' && rows[0].organizer_id !== actor.id) throw new ForbiddenException();
@@ -244,6 +329,14 @@ export class EventsController {
   @Post(':id/sales') @HttpCode(200) @UseGuards(AuthGuard)
   sales(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {
     return this.events.sales(request.actor, id, body);
+  }
+  @Post(':id/updates') @UseGuards(AuthGuard)
+  announce(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.events.announce(request.actor, id, body);
+  }
+  @Post(':id/cancel') @HttpCode(200) @UseGuards(AuthGuard)
+  cancel(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.events.cancel(request.actor, id, body);
   }
   @Post(':id/check-in') @HttpCode(200) @UseGuards(AuthGuard)
   checkIn(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {

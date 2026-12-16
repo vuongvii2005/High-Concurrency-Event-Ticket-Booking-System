@@ -8,6 +8,8 @@ PostgreSQL chạy tại `localhost:5432`, database `eventhub`. Backend dùng Typ
 erDiagram
   users ||--o{ events : organizes
   users ||--o{ bookings : buys
+  events ||--o{ event_updates : records
+  users ||--o{ event_updates : posts
   events ||--o{ ticket_types : offers
   events ||--o{ bookings : receives
   bookings ||--|{ booking_items : contains
@@ -24,7 +26,8 @@ Mọi khóa chính dùng UUID. Thời gian dùng `timestamptz`, số tiền dùn
 | Bảng | Cột chính | Ràng buộc và index |
 | --- | --- | --- |
 | `users` | `email varchar(255)`, `display_name varchar(120)`, `role varchar(16)`, `password_hash text`, `created_at` | Vai trò `CUSTOMER`, `ORGANIZER`, `ADMIN`; unique index trên `lower(email)`. Chỉ lưu hash mật khẩu; phân quyền thao tác sẽ do API thực hiện. |
-| `events` | `organizer_id`, `slug varchar(220)`, `title varchar(200)`, `description text NULL`, `venue_name varchar(200)`, `starts_at`, `ends_at`, `status`, `currency char(3)`, timestamps | FK người tổ chức; slug duy nhất; kết thúc sau bắt đầu; trạng thái `draft/published/cancelled`; index người tổ chức và `(status, starts_at)`. Tiền tệ mặc định VND. |
+| `events` | `organizer_id`, `slug varchar(220)`, `title varchar(200)`, `description text NULL`, `venue_name varchar(200)`, `starts_at`, `ends_at`, `status`, `sales_paused boolean`, `currency char(3)`, timestamps | FK người tổ chức; slug duy nhất; kết thúc sau bắt đầu; trạng thái `draft/published/cancelled`; index người tổ chức và `(status, starts_at)`. Tiền tệ mặc định VND. |
+| `event_updates` | `event_id`, `author_id`, `kind`, `message varchar(1000)`, `created_at` | Thông báo hoặc lý do hủy. Chỉ một bản ghi hủy mỗi sự kiện. Tài khoản ứng dụng chỉ có quyền đọc và thêm dòng. |
 | `ticket_types` | `event_id`, `name varchar(100)`, `price numeric(12,2)`, `capacity integer`, `held_count integer`, `sold_count integer`, thời gian mở/đóng bán | Tên hạng duy nhất trong sự kiện; giá và bộ đếm không âm; `held_count + sold_count <= capacity`; thời gian bán hợp lệ. Vé còn lại được tính từ ba cột này. |
 | `bookings` | `event_id`, `buyer_id`, `idempotency_key uuid`, `request_hash char(64)`, `status`, `expires_at`, `total_amount`, `currency`, timestamps | Unique `(buyer_id, idempotency_key)`; trạng thái `held/confirmed/expired/cancelled`; index lịch sử người mua và partial index lượt giữ vé hết hạn. API sẽ so `request_hash` khi một key được gửi lại. |
 | `booking_items` | `booking_id`, `event_id`, `ticket_type_id`, `quantity`, `unit_price`, `ticket_type_name` | Unique `(booking_id, ticket_type_id)`; số lượng dương; lưu giá/tên tại thời điểm đặt. Hai FK ghép với `event_id` đảm bảo hạng vé thuộc cùng sự kiện với đơn. |
@@ -46,6 +49,8 @@ Backend kết nối bằng `eventhub_app`, tài khoản không phải superuser,
 Lần thiết lập đầu, tạo `backend/.pgpass-admin` với một dòng `localhost:5432:*:postgres:<mật khẩu>` rồi chạy `backend/setup-postgres.ps1` trong PowerShell. Script tạo database/role còn thiếu, sinh mật khẩu ngẫu nhiên vào các tệp env cục bộ và cấp quyền. Script không đặt lại mật khẩu của role đã tồn tại và không xóa dữ liệu. Xóa `.pgpass-admin` sau khi thiết lập xong. Nếu role đã tồn tại nhưng thiếu env tương ứng, cần cung cấp mật khẩu hiện có của role đó trước khi chạy tiếp.
 
 [Migration soát vé](../backend/src/database/migrations/1797465600000-TicketCheckIn.ts) giữ nguyên dữ liệu cũ, thêm khóa ngoại `tickets.used_by` đến người soát và chỉ mục phân trang đơn theo sự kiện. Sự kiện của vé được xác định qua `booking_items.event_id`. Một vé đã soát vẫn tính trong số vé đã bán. Migration từ chối rollback khi đã ghi người soát để bảo toàn lịch sử.
+
+Các migration [điều khiển bán vé](../backend/src/database/migrations/1797465601000-EventSales.ts) và [thông báo](../backend/src/database/migrations/1797465602000-EventUpdates.ts) bổ sung trạng thái tạm dừng, chỉ mục tìm sự kiện và lịch sử thông báo. Không tự động rollback nếu vẫn có sự kiện đang tạm dừng hoặc đã có thông báo. Chạy `db:migrate` trước khi dùng API mới.
 
 ## Migration, seed và kiểm tra
 

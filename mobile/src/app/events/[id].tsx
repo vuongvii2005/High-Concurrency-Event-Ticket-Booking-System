@@ -94,6 +94,13 @@ export default function EventScreen() {
         {event.venue_name} · {new Date(event.starts_at).toLocaleString('vi-VN')}
       </Text>
       {event.description ? <Text style={styles.description}>{event.description}</Text> : null}
+      {event.updates.length > 0 && (
+        <View style={styles.notice}>
+          <Text style={styles.kicker}>Thông báo từ ban tổ chức</Text>
+          <Text style={styles.description}>{event.updates[0].message}</Text>
+          <Text style={styles.muted}>{new Date(event.updates[0].created_at).toLocaleString('vi-VN')}</Text>
+        </View>
+      )}
       <Text style={styles.heading}>
         {started ? 'Sự kiện đã bắt đầu' : event.sales_paused ? 'Tạm dừng bán vé' : 'Chọn hạng vé'}
       </Text>
@@ -174,6 +181,7 @@ export default function EventScreen() {
   );
 }
 const styles = StyleSheet.create({
+  notice: { backgroundColor: colors.pale, padding: 14, borderRadius: 8, marginTop: 12 },
   total: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 24 },
   disabled: { backgroundColor: colors.muted },
   page: { flexGrow: 1, padding: 20, backgroundColor: colors.background },

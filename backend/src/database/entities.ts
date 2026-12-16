@@ -27,6 +27,16 @@ export class Event {
   @Column({ type: 'timestamptz', default: () => 'now()' }) updated_at!: Date;
 }
 
+@Entity('event_updates')
+export class EventUpdate {
+  @PrimaryGeneratedColumn('uuid') id!: string;
+  @Column({ type: 'uuid' }) event_id!: string;
+  @Column({ type: 'uuid' }) author_id!: string;
+  @Column({ type: 'varchar', length: 16 }) kind!: 'notice' | 'cancelled';
+  @Column({ type: 'varchar', length: 1000 }) message!: string;
+  @Column({ type: 'timestamptz', default: () => 'clock_timestamp()' }) created_at!: Date;
+}
+
 @Entity('ticket_types')
 export class TicketType {
   @PrimaryGeneratedColumn('uuid') id!: string;

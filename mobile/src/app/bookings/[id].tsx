@@ -49,7 +49,9 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
   useFocusEffect(
     useCallback(() => {
       void load();
+      const refresh = setInterval(() => void load(), 30_000);
       return () => {
+        clearInterval(refresh);
         latest.current++;
       };
     }, [load]),
@@ -116,8 +118,19 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
         {booking.venue_name} · {new Date(booking.starts_at).toLocaleString('vi-VN')}
       </Text>
       <Text accessibilityLiveRegion="polite" style={styles.state}>
-        {bookingLabels[status]}
+        {booking.event_status === 'cancelled' ? 'Sự kiện đã hủy' : bookingLabels[status]}
       </Text>
+      {booking.notice && (
+        <View style={styles.notice}>
+          <Text style={styles.kicker}>Thông báo từ ban tổ chức</Text>
+          <Text style={styles.meta}>{booking.notice}</Text>
+        </View>
+      )}
+      {booking.refunded && (
+        <Text style={styles.note}>
+          Đã hoàn tiền giả lập. Vé không còn hiệu lực và không có giao dịch tiền thật.
+        </Text>
+      )}
       {booking.items.map((item) => (
         <View key={item.ticket_type_name} style={styles.row}>
           <Text style={styles.label}>
@@ -200,6 +213,7 @@ function secondsLeft(booking: Booking) {
 }
 
 const styles = StyleSheet.create({
+  notice: { backgroundColor: colors.pale, padding: 14, borderRadius: 8, marginBottom: 14 },
   meta: { color: colors.muted, marginTop: 8, lineHeight: 20 },
   hold: {
     flexDirection: 'row',

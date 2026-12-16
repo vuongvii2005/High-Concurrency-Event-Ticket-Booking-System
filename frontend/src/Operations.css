@@ -10,6 +10,14 @@
 .operation-grid { display: grid; grid-template-columns: minmax(275px, 1fr) minmax(0, 2fr); gap: 20px; align-items: start }
 .reports { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) }
 .gate h2 { margin-bottom: 6px }
+.changes h2 { margin-bottom: 12px }
+.changes details { border-top: 1px solid var(--line) }
+.changes summary { padding: 14px 0; font-weight: 600; cursor: pointer }
+.changes form { padding-bottom: 12px }
+.changes .danger summary, .changes .danger button { color: #93192d }
+.changes p { line-height: 1.55; margin-bottom: 0 }
+.changes .update p { margin: 4px 0 16px; white-space: pre-line }
+.changes textarea { resize: vertical }
 .gate p { line-height: 1.55 }
 .gate .primary { width: 100%; margin: 18px 0; min-height: 44px }
 .gate video { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 6px; margin-top: 12px }

@@ -62,8 +62,14 @@ export default function MyBookings() {
             <Text style={styles.name}>{item.title}</Text>
             <Text style={styles.muted}>Đơn #{item.id.slice(0, 8)}</Text>
             <Text style={styles.muted}>
-              {new Date(item.created_at).toLocaleString('vi-VN')} · {bookingLabels[item.status]}
+              {new Date(item.created_at).toLocaleString('vi-VN')} ·{' '}
+              {item.event_status === 'cancelled' ? 'Sự kiện đã hủy' : bookingLabels[item.status]}
             </Text>
+            {item.notice && (
+              <Text numberOfLines={2} style={styles.notice}>
+                {item.notice}
+              </Text>
+            )}
             <Text style={styles.price}>{Number(item.total_amount).toLocaleString('vi-VN')} ₫</Text>
           </Pressable>
         )}
@@ -72,6 +78,7 @@ export default function MyBookings() {
   );
 }
 const styles = StyleSheet.create({
+  notice: { marginTop: 10, color: colors.ink, lineHeight: 20 },
   page: { flex: 1, padding: 20, backgroundColor: colors.background },
   title: { fontSize: 28, fontWeight: '700', color: colors.ink, marginBottom: 18 },
   muted: { color: colors.muted },

@@ -5,7 +5,7 @@ await dataSource.initialize();
 const runner = dataSource.createQueryRunner();
 await runner.connect();
 try {
-  const expectedTables = ['users', 'events', 'ticket_types', 'bookings', 'booking_items', 'payments', 'tickets'];
+  const expectedTables = ['users', 'events', 'event_updates', 'ticket_types', 'bookings', 'booking_items', 'payments', 'tickets'];
   for (const table of expectedTables) {
     const rows: Array<{ name: string | null }> = await runner.query('SELECT to_regclass($1)::text AS name', [`public.${table}`]);
     if (rows[0]?.name !== table) throw new Error(`Missing table: ${table}`);
@@ -66,7 +66,9 @@ try {
   await rejects("INSERT INTO payments (booking_id,provider,provider_reference,amount,status) VALUES ($1,'simulated',$2,100,'failed')", [booking, reference], '23505', 'duplicate callback reference');
   await rejects('INSERT INTO tickets (booking_item_id,sequence_no,code) VALUES ($1,1,$2)', [item, randomUUID()], '23505', 'ticket issuance idempotency');
   await rejects("UPDATE tickets SET status='used',used_at=now(),used_by=$2 WHERE booking_item_id=$1", [item, randomUUID()], '23503', 'check-in operator FK');
-  console.log('All seven tables and nine integrity checks passed. Test rows will be rolled back.');
+  await runner.query("INSERT INTO event_updates(event_id,author_id,kind,message) VALUES ($1,$2,'cancelled','Test')", [event, organizer]);
+  await rejects("INSERT INTO event_updates(event_id,author_id,kind,message) VALUES ($1,$2,'cancelled','Test')", [event, organizer], '23505', 'single cancellation per event');
+  console.log('All eight tables and ten integrity checks passed. Test rows will be rolled back.');
 } finally {
   if (runner.isTransactionActive) await runner.rollbackTransaction();
   await runner.release();

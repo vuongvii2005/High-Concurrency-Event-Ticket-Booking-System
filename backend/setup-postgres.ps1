@@ -60,6 +60,9 @@ DO $$ BEGIN
   IF to_regclass('public.migrations') IS NOT NULL THEN
     REVOKE ALL PRIVILEGES ON TABLE migrations FROM eventhub_app;
   END IF;
+  IF to_regclass('public.event_updates') IS NOT NULL THEN
+    REVOKE UPDATE, DELETE ON TABLE event_updates FROM eventhub_app;
+  END IF;
 END $$;
 '@
 Write-Output 'Database roles and grants are ready. No existing rows were changed.'

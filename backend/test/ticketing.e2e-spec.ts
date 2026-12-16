@@ -199,6 +199,118 @@ describe.runIf(process.env.DB_NAME?.endsWith('_test'))('Ticket lifecycle (Postgr
     ]);
   });
 
+  const callOff = (id: string, actor = owner, confirmTitle = 'Show') =>
+    api
+      .post('/api/events/' + id + '/cancel')
+      .set('Authorization', actor)
+      .send({ confirmTitle, reason: 'Nhà hát tạm đóng cửa.' });
+  const detail = (id: string) =>
+    api
+      .get('/api/bookings/' + id)
+      .set('Authorization', customer)
+      .expect(200);
+
+  it('publishes a single attributed notice on retry and only edits public copy', async () => {
+    const event = await show(2);
+    const order = (await event.reserve()).body;
+    const message = 'Vào cửa ở cổng B';
+    const publish = (actor: string) =>
+      api
+        .post('/api/events/' + event.id + '/updates')
+        .set('Authorization', actor)
+        .send({ message, description: 'Chương trình mới', title: 'Ignore', status: 'draft' });
+    await publish(other).expect(403);
+    await publish(customer).expect(403);
+    await Promise.all([publish(owner).expect(201), publish(owner).expect(201)]);
+    const info = (await api.get('/api/events/' + event.id).expect(200)).body;
+    expect(info).toMatchObject({ title: 'Show', description: 'Chương trình mới' });
+    expect(info.updates).toHaveLength(1);
+    expect(info.updates[0]).not.toHaveProperty('author_id');
+    expect((await detail(order.id)).body.notice).toBe(message);
+    const [permissions] = await db.query(
+      "SELECT has_table_privilege(current_user,'event_updates','UPDATE,DELETE') AS mutable",
+    );
+    expect(permissions.mutable).toBe(false);
+  });
+
+  it('cancels a future event once and voids tickets, preserving simulated refund history', async () => {
+    const event = await show(3);
+    const held = (await event.reserve()).body;
+    const paid = (await pay((await event.reserve()).body.id)).body;
+    await callOff(event.id, customer).expect(403);
+    await callOff(event.id, other).expect(403);
+    await callOff(event.id, owner, 'wrong title').expect(400);
+    await Promise.all([callOff(event.id).expect(200), callOff(event.id, admin).expect(200)]);
+    await api.get('/api/events/' + event.id).expect(404);
+    await event.reserve().expect(404);
+    await pay(held.id).expect(409);
+    await event.scan(paid.tickets[0].code).expect(200, { result: 'invalid' });
+    expect((await detail(held.id)).body).toMatchObject({ status: 'cancelled', refunded: false, tickets: [] });
+    expect((await detail(paid.id)).body).toMatchObject({
+      status: 'cancelled',
+      event_status: 'cancelled',
+      refunded: true,
+      notice: 'Nhà hát tạm đóng cửa.',
+      tickets: [],
+    });
+    const report = (await event.report()).body;
+    expect(report.updates).toHaveLength(1);
+    expect(report.ticketTypes[0]).toMatchObject({ held_count: 0, sold_count: 0, used_count: 0 });
+    expect(report.orders).toHaveLength(2);
+    const [ticket] = await db.query('SELECT status FROM tickets WHERE code=$1', [paid.tickets[0].code]);
+    expect(ticket.status).toBe('void');
+  });
+
+  it('serializes admission and event cancellation with no admitted void ticket', async () => {
+    const event = await show(2);
+    const paid = (await pay((await event.reserve()).body.id)).body;
+    const [scan, stopped] = await Promise.all([event.scan(paid.tickets[0].code), callOff(event.id)]);
+    const admitted = scan.body.result === 'accepted';
+    expect(scan.body.result).toBe(admitted ? 'accepted' : 'invalid');
+    expect(stopped.status).toBe(admitted ? 409 : 200);
+    expect((await detail(paid.id)).body.refunded).toBe(!admitted);
+    expect((await event.report()).body.ticketTypes[0].used_count).toBe(admitted ? 1 : 0);
+  });
+
+  it('settles any concurrent simulated payment before closing the event', async () => {
+    const event = await show(10);
+    const orders = await Promise.all(Array.from({ length: 10 }, () => event.reserve().expect(201)));
+    const payments = orders.map((order) => pay(order.body.id).then((r) => r.status));
+    const stopped = callOff(event.id).expect(200);
+    await Promise.all([...payments, stopped]);
+    expect((await event.report()).body.ticketTypes[0]).toMatchObject({ held_count: 0, sold_count: 0 });
+    const [summary] = await db.query(
+      `SELECT count(*) FILTER (WHERE b.status <> 'cancelled') AS active,
+              count(*) FILTER (WHERE p.status <> 'refunded') AS unreconciled,
+              count(*) FILTER (WHERE t.status <> 'void') AS usable
+       FROM bookings b LEFT JOIN payments p ON p.booking_id=b.id
+       JOIN booking_items i ON i.booking_id=b.id LEFT JOIN tickets t ON t.booking_item_id=i.id
+       WHERE b.event_id=$1`,
+      [event.id],
+    );
+    expect(summary).toEqual({ active: '0', unreconciled: '0', usable: '0' });
+    expect((await Promise.all(payments)).every((code) => code === 201 || code === 409)).toBe(true);
+  });
+
+  it('rejects cancellation after the start time even before the first scan', async () => {
+    const event = await show(1);
+    await db.query("UPDATE events SET starts_at=now()-interval '1 minute' WHERE id=$1", [event.id]);
+    await callOff(event.id).expect(409);
+    expect((await event.report()).body.status).toBe('published');
+  });
+
+  it('refuses to cancel after admission or when a payment requires reconciliation', async () => {
+    const event = await show(1);
+    const paid = (await pay((await event.reserve()).body.id)).body;
+    await db.query("UPDATE payments SET provider='fixture' WHERE booking_id=$1", [paid.id]);
+    await callOff(event.id).expect(409);
+    expect((await detail(paid.id)).body.status).toBe('confirmed');
+    await db.query("UPDATE payments SET provider='simulated' WHERE booking_id=$1", [paid.id]);
+    await event.scan(paid.tickets[0].code).expect(200);
+    await callOff(event.id).expect(409);
+    expect((await detail(paid.id)).body.tickets[0].status).toBe('used');
+  });
+
   it('admits exactly once, records the operator and restricts event access', async () => {
     const event = await show(2);
     const another = await show(1);

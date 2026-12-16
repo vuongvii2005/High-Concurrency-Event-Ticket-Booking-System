@@ -6,6 +6,13 @@
 - Khách có thể hủy giữ chỗ. Ban tổ chức có thể tạm dừng nhận đơn mới, mở lại và tải CSV theo bộ lọc. Đơn đang giữ tiếp tục được thanh toán giả lập trong thời hạn. Chạy migration `EventSales1797465601000` trước khi dùng.
 - Đã kiểm tra trên PostgreSQL 19 riêng với dữ liệu mẫu. Backend build, lint và 10 e2e qua. Frontend build và lint, mobile typecheck, lint và Expo web export qua. Chrome đã kiểm tra tìm không dấu, tạm dừng và mở lại, hủy giữ chỗ, thanh toán, QR và nội dung CSV. Chưa kiểm tra trên thiết bị thật.
 
+## 17/12/2026 · Sau công bố và hủy sự kiện
+
+- Chủ sự kiện hoặc ADMIN có thể đăng thông báo, cập nhật mô tả và hủy sự kiện chưa bắt đầu nếu chưa có khách vào cửa. Lưu lý do và tác giả trong bảng thứ tám `event_updates`. Chỉ hoàn thanh toán giả lập. Chi tiết API và điều kiện hủy trong [kiến trúc](ARCHITECTURE.md).
+- Đã chạy migration `EventUpdates1797465602000` trên PostgreSQL 19 riêng có dữ liệu, 10 kiểm tra toàn vẹn, backend build, 1 unit test, 16 e2e và lint. Đã thử hủy đồng thời với quét QR và 10 lượt thanh toán. Thử tải 1.000 yêu cầu mua 100 vé cho kết quả 100 giữ thành công và 900 từ chối.
+- Frontend build và lint, Expo lint, TypeScript, export Android/iOS/web đều qua. Chrome chạy hai kịch bản với dữ liệu thật từ API thử. Đã thử hủy sai tên, thông báo, lý do hủy, hoàn giả lập, ẩn vé, CSV, đếm ngược, quét QR qua luồng video mô phỏng và báo quét trùng. Đã xem bố cục 390, 768, 1.440 px. Graphify đã cập nhật 693 nút và 1.166 liên kết.
+- Tiếp theo cần thử camera thật trên HTTPS, kiểm tra ngoại tuyến và mạng chậm, kiểm tra mức dùng bộ nhớ với CSV rất lớn. Hiện CSV được tạo trọn trong bộ nhớ. Thông báo hiển thị trong ứng dụng, chưa có email hay push. Chưa chạy migration trên môi trường sử dụng thực tế.
+
 ## 17/12/2026 · Soát vé trực tuyến
 
 - Web cho phép chủ sự kiện và ADMIN quét QR hoặc nhập mã, xem số vé theo hạng và lọc đơn theo trạng thái. PostgreSQL ghi người soát và thời điểm dùng vé. Mobile hiển thị đếm ngược theo giờ máy chủ, QR từng vé sau thanh toán giả lập và trạng thái đã dùng.

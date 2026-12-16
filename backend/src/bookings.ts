@@ -29,23 +29,29 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async list(actor: Actor) {
-    return this.db.query(`SELECT b.id,b.event_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,e.title
+    return this.db.query(`SELECT b.id,b.event_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,e.title,
+      e.status AS event_status,
+      (SELECT message FROM event_updates WHERE event_id=b.event_id ORDER BY created_at DESC,id DESC LIMIT 1) AS notice
       FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.buyer_id=$1 ORDER BY b.created_at DESC LIMIT 100`, [actor.id]);
   }
   async get(actor: Actor, id: string) {
     if (!uuid.test(id)) throw new BadRequestException('Invalid booking ID');
-    const rows = await this.db.query(`SELECT b.id,b.event_id,b.buyer_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,
-      e.title,e.venue_name,e.starts_at,clock_timestamp() AS server_time
-      FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.id=$1`, [id]);
-    const booking = rows[0];
-    if (!booking) throw new NotFoundException('Booking not found');
-    if (booking.buyer_id !== actor.id && actor.role !== 'ADMIN') throw new ForbiddenException();
-    const items = await this.db.query('SELECT ticket_type_id,ticket_type_name,quantity,unit_price FROM booking_items WHERE booking_id=$1', [id]);
-    const tickets = booking.status === 'confirmed' ? await this.db.query(
-      `SELECT t.id,t.code,t.status,t.used_at,i.ticket_type_name FROM tickets t
-       JOIN booking_items i ON i.id=t.booking_item_id WHERE i.booking_id=$1 ORDER BY i.ticket_type_name,t.sequence_no`, [id],
-    ) : [];
-    return { ...booking, items, tickets };
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      const rows = await manager.query(`SELECT b.id,b.event_id,b.buyer_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,
+        e.title,e.venue_name,e.starts_at,e.status AS event_status,clock_timestamp() AS server_time,
+        (SELECT message FROM event_updates WHERE event_id=b.event_id ORDER BY created_at DESC,id DESC LIMIT 1) AS notice,
+        EXISTS (SELECT 1 FROM payments WHERE booking_id=b.id AND status='refunded' AND provider='simulated') AS refunded
+        FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.id=$1`, [id]);
+      const booking = rows[0];
+      if (!booking) throw new NotFoundException('Booking not found');
+      if (booking.buyer_id !== actor.id && actor.role !== 'ADMIN') throw new ForbiddenException();
+      const items = await manager.query('SELECT ticket_type_id,ticket_type_name,quantity,unit_price FROM booking_items WHERE booking_id=$1', [id]);
+      const tickets = booking.status === 'confirmed' ? await manager.query(
+        `SELECT t.id,t.code,t.status,t.used_at,i.ticket_type_name FROM tickets t
+         JOIN booking_items i ON i.id=t.booking_item_id WHERE i.booking_id=$1 ORDER BY i.ticket_type_name,t.sequence_no`, [id],
+      ) : [];
+      return { ...booking, items, tickets };
+    });
   }
   async reserve(actor: Actor, input: unknown) {
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException('Customer account required');

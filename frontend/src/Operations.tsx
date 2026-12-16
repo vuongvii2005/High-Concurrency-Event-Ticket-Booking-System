@@ -14,6 +14,9 @@ const messages = {
 
 type Scan = { result: keyof typeof messages; used_at?: string; ticket_type_name?: string }
 type Report = {
+  status: string
+  description: string | null
+  updates: { id: string; message: string; created_at: string }[]
   sales_paused: boolean
   ticketTypes: {
     id: string
@@ -36,9 +39,10 @@ type Report = {
 }
 
 type Props = {
-  event: { id: string; title: string; starts_at: string; venue_name: string }
+  event: { id: string; status: string; title: string; starts_at: string; venue_name: string }
   token: string
   onBack: () => void
+  onCancelled: () => void
 }
 
 function CheckIn({ path, token, refresh }: { path: string; token: string; refresh: () => void }) {
@@ -157,7 +161,119 @@ function CheckIn({ path, token, refresh }: { path: string; token: string; refres
   )
 }
 
-export function Operations({ event, token, onBack }: Props) {
+function EventChanges({
+  event,
+  token,
+  report,
+  onCancelled,
+  refresh,
+}: Omit<Props, 'onBack'> & {
+  report: Report
+  refresh: () => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [success, setSuccess] = useState(false)
+
+  async function submit(form: HTMLFormElement, cancel: boolean) {
+    if (saving) return
+    setSaving(true)
+    setError('')
+    setSuccess(false)
+    const body = Object.fromEntries(new FormData(form))
+    if (body.description === (report.description ?? '')) delete body.description
+    try {
+      await request('/events/' + event.id + (cancel ? '/cancel' : '/updates'), 'POST', body, token)
+      if (cancel) onCancelled()
+      else {
+        form.reset()
+        setSuccess(true)
+      }
+      refresh()
+    } catch (cause) {
+      setError((cause as Error).message)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const cancelled = report.status === 'cancelled'
+  return (
+    <section className="panel changes">
+      <h2>{cancelled ? 'Sự kiện đã hủy' : 'Thông báo cho khách'}</h2>
+      {report.updates.map((update) => (
+        <div className="update" key={update.id}>
+          <time className="muted" dateTime={update.created_at}>
+            {new Date(update.created_at).toLocaleString('vi-VN')}
+          </time>
+          <p>{update.message}</p>
+        </div>
+      ))}
+      {!cancelled && (
+        <>
+          <details>
+            <summary>Đăng thông báo</summary>
+            <form
+              className="form-grid"
+              key={report.description}
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submit(e.currentTarget, false)
+              }}
+            >
+              <label>
+                Nội dung công khai
+                <textarea name="message" required maxLength={1000} rows={3} />
+              </label>
+              <p className="muted">Hiển thị trên trang sự kiện và trong đơn của khách.</p>
+              <label>
+                Mô tả sự kiện
+                <textarea name="description" defaultValue={report.description ?? ''} maxLength={10000} rows={3} />
+              </label>
+              <button className="secondary" disabled={saving}>
+                Đăng cập nhật
+              </button>
+            </form>
+          </details>
+          {success && <p role="status">Đã đăng thông báo.</p>}
+          <details className="danger">
+            <summary>Hủy sự kiện</summary>
+            <form
+              className="form-grid"
+              onSubmit={(e) => {
+                e.preventDefault()
+                void submit(e.currentTarget, true)
+              }}
+            >
+              <p>
+                Thao tác không thể hoàn tác. Hệ thống sẽ trả chỗ, vô hiệu hóa mã vé và ghi nhận hoàn tiền giả lập
+                cho đơn đã thanh toán.
+              </p>
+              <label>
+                Lý do gửi cho khách
+                <textarea name="reason" rows={3} maxLength={1000} required />
+              </label>
+              <label>
+                Nhập lại tên sự kiện
+                <input name="confirmTitle" required maxLength={200} autoComplete="off" />
+              </label>
+              <button className="secondary" disabled={saving}>
+                Xác nhận hủy sự kiện
+              </button>
+            </form>
+          </details>
+          {error && (
+            <p role="alert" className="error">
+              {error}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+export function Operations({ event, token, onBack, onCancelled }: Props) {
   const path = '/events/' + event.id
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
@@ -218,6 +334,7 @@ export function Operations({ event, token, onBack }: Props) {
     setReport(undefined)
   }
 
+  const cancelled = event.status === 'cancelled' || report?.status === 'cancelled'
   const used = report?.ticketTypes.reduce((sum, t) => sum + t.used_count, 0) ?? 0
   const sold = report?.ticketTypes.reduce((sum, t) => sum + t.sold_count, 0) ?? 0
 
@@ -237,7 +354,7 @@ export function Operations({ event, token, onBack }: Props) {
           Cập nhật
         </button>
       </header>
-      {report && !error && (
+      {report && !error && !cancelled && (
         <section className="sales-bar" aria-label="Quản lý bán vé">
           <div role="status">
             <strong>{report.sales_paused ? 'Đang tạm dừng bán vé' : 'Bán vé theo lịch'}</strong>
@@ -258,7 +375,22 @@ export function Operations({ event, token, onBack }: Props) {
         </p>
       )}
       <div className="operation-grid">
-        <CheckIn path={path} token={token} refresh={refresh} />
+        <div className="reports">
+          {!cancelled && <CheckIn path={path} token={token} refresh={refresh} />}
+          {report && !error && (
+            <EventChanges
+              event={event}
+              token={token}
+              report={report}
+              refresh={refresh}
+              onCancelled={() => {
+                onCancelled()
+                setStatus('')
+                changePage(1)
+              }}
+            />
+          )}
+        </div>
         <div className="reports">
           {error ? (
             <p className="error" role="alert">
@@ -296,7 +428,7 @@ export function Operations({ event, token, onBack }: Props) {
                           <td data-label="Đang giữ">{t.held_count}</td>
                           <td data-label="Đã bán">{t.sold_count}</td>
                           <td data-label="Đã soát">{t.used_count}</td>
-                          <td data-label="Còn lại">{t.available}</td>
+                          <td data-label="Còn lại">{cancelled ? '—' : t.available}</td>
                         </tr>
                       ))}
                     </tbody>

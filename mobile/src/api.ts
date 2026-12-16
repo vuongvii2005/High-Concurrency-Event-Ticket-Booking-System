@@ -25,6 +25,7 @@ export type TicketType = {
 };
 export type EventDetail = EventInfo & {
   server_time: string;
+  updates: { id: string; message: string; created_at: string }[];
   description: string | null;
   ticketTypes: TicketType[];
 };
@@ -37,12 +38,15 @@ export const bookingLabels = {
 export type BookingSummary = {
   id: string;
   title: string;
+  event_status: 'published' | 'cancelled';
+  notice: string | null;
   status: keyof typeof bookingLabels;
   total_amount: string;
   expires_at: string;
   created_at: string;
 };
 export type Booking = BookingSummary & {
+  refunded: boolean;
   venue_name: string;
   starts_at: string;
   server_time: string;
