@@ -58,7 +58,9 @@ jobs:
           npm test
           npm run test:e2e
       - if: matrix.app == 'frontend'
-        run: npm run build
+        run: |
+          npm run build
+          node --test test/*.test.mjs
       - name: Check Expo bundles
         if: matrix.app == 'mobile'
         env:

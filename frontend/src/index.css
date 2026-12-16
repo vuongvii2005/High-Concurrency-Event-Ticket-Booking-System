@@ -1,3 +1,226 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap');
-:root{font-family:'DM Sans',system-ui,sans-serif;color:#182023;background:#fbf8f9;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased}
-*{box-sizing:border-box}body{margin:0;min-width:320px}button,input,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:wait;opacity:.6}h1,h2,p{margin-top:0}h1{font-size:28px;line-height:1.2;letter-spacing:-.03em}h2{font-size:18px;letter-spacing:-.02em}
+:root {
+  font-family: system-ui, 'Segoe UI', sans-serif;
+  color-scheme: light;
+  --ink: #201c22;
+  --muted: #625e67;
+  --line: #e6e3e5;
+  --control: #918b93;
+  --ground: #f9f9fa;
+  --surface: #fff;
+  --accent: #a51e48;
+  --accent-ink: #82123b;
+  --accent-soft: #fcf0f4;
+  color: var(--ink);
+  background: var(--ground);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  font-size: 100%;
+  line-height: 1.5;
+}
+* {
+  box-sizing: border-box;
+}
+[hidden] {
+  display: none !important;
+}
+body,
+h1,
+h2,
+p,
+fieldset,
+ul {
+  margin: 0;
+}
+h1 {
+  font-size: 1.875rem;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.27;
+  overflow-wrap: anywhere;
+}
+h1[tabindex='-1']:focus {
+  outline: 0;
+}
+h2 {
+  font-size: 1.125rem;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.4;
+}
+body {
+  font-size: 0.9375rem;
+}
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: inherit;
+}
+button,
+summary,
+select,
+input[type='checkbox'] {
+  cursor: pointer;
+}
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-weight: 600;
+  line-height: 1.4;
+  min-height: 42px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: 6px;
+}
+button:disabled {
+  opacity: 0.58;
+  cursor: default;
+}
+button:enabled:active {
+  filter: brightness(0.93);
+}
+:focus-visible {
+  outline: 3px solid #1861b5;
+  outline-offset: 3px;
+}
+.primary,
+.secondary {
+  border-radius: 6px;
+  padding: 9px 17px;
+}
+.primary {
+  background: var(--accent);
+  color: white;
+}
+.primary:enabled:hover {
+  background: var(--accent-ink);
+}
+.secondary {
+  background: var(--surface);
+  border: 1px solid var(--control);
+}
+.secondary:enabled:hover,
+.icon:enabled:hover {
+  background: #f4f1f2;
+}
+.text-button,
+.icon {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.text-button:enabled:hover {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.icon {
+  width: 42px;
+  flex: none;
+}
+.muted {
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+.error {
+  color: #912039;
+  background: #fff0f2;
+  border-radius: 6px;
+  padding: 10px 12px;
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+fieldset {
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.form-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+label,
+summary {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  min-width: 0;
+}
+input:not([type='checkbox']),
+textarea,
+select {
+  display: block;
+  width: 100%;
+  border: 1px solid var(--control);
+  background: white;
+  min-height: 44px;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 6px;
+  border-radius: 6px;
+  padding: 8px 11px;
+  font-size: 1rem;
+  line-height: 1.4;
+  font-weight: 400;
+}
+input:not([type='checkbox']):focus,
+textarea:focus,
+select:focus {
+  outline: 2px solid var(--accent);
+  border-color: var(--accent);
+  outline-offset: 0;
+}
+input::placeholder {
+  color: #716a73;
+  opacity: 1;
+}
+input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+textarea {
+  resize: vertical;
+}
+summary {
+  display: list-item;
+  min-height: 44px;
+  padding: 11px 0;
+}
+summary:hover {
+  color: var(--accent);
+}
+.sr-only,
+.skip:not(:focus) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.skip:focus {
+  position: absolute;
+  left: 10px;
+  top: 5px;
+  padding: 10px;
+  background: white;
+  z-index: 2;
+}
+@media (max-width: 600px) {
+  h1 {
+    font-size: 1.5rem;
+  }
+  .primary,
+  .secondary {
+    padding: 9px 13px;
+    min-height: 44px;
+    font-size: 0.875rem;
+  }
+}

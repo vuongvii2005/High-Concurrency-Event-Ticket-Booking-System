@@ -105,6 +105,54 @@ describe.runIf(process.env.DB_NAME?.endsWith('_test'))('Ticket lifecycle (Postgr
   const cancel = (id: string, actor = customer) =>
     api.post('/api/bookings/' + id + '/cancel').set('Authorization', actor);
 
+  it('saves a complete event in one transaction and safely resumes drafts', async () => {
+    const time = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+    const event = { title: randomUUID(), venueName: 'Nhà hát', startsAt: time(2), endsAt: time(4) };
+    const tier = { name: 'Sàn', price: 0, capacity: 20, saleStartsAt: time(-1), saleEndsAt: time(2) };
+    const save = (body: object, path = '', actor = owner) =>
+      api.post('/api/events' + path).set('Authorization', actor).send(body);
+    await save({ ...event, ticketTypes: [tier, tier], publish: true }).expect(409);
+    await save({ ...event, publish: true }).expect(400);
+    await save({ ...event, publish: 'false' }).expect(400);
+    await save({ ...event, ticketTypes: [tier], publish: true }, '', customer).expect(403);
+    expect(await db.query('SELECT id FROM events WHERE title=$1', [event.title])).toEqual([]);
+
+    const balcony = { ...tier, name: 'Ban công', price: 50000 };
+    const { body } = await save({ ...event, ticketTypes: [tier, balcony], publish: true }).expect(201);
+    expect(body.status).toBe('published');
+    const details = await api.get('/api/events/' + body.id).expect(200);
+    expect(details.body.ticketTypes).toHaveLength(2);
+    await save({ ...event, ticketTypes: [tier] }, '/' + body.id + '/draft').expect(400);
+
+    const draft = await save({ ...event, ticketTypes: [tier] }).expect(201);
+    const path = '/' + draft.body.id + '/draft';
+    const read = (actor = owner) => api.get('/api/events' + path).set('Authorization', actor);
+    await read(other).expect(403);
+    await read(customer).expect(403);
+    const initial = (await read().expect(200)).body;
+    const change = { ...event, version: initial.version, title: 'Đổi lịch', startsAt: time(3) };
+    const revised = { ...tier, id: initial.ticketTypes[0].id, capacity: 50, price: 60000 };
+    await save(change, path, other).expect(403);
+    await save(change, path).expect(400);
+    await save({ ...change, ticketTypes: [revised, revised] }, path).expect(400);
+    await save({ ...change, ticketTypes: [{ ...revised, id: details.body.ticketTypes[0].id }] }, path).expect(400);
+    await save({ ...change, ticketTypes: [revised, tier], publish: true }, path).expect(409);
+    expect((await read()).body).toEqual(initial);
+
+    const edit = { ...change, ticketTypes: [revised, balcony] };
+    const results = await Promise.all([save(edit, path), save(edit, path, admin)]);
+    expect(results.map(result => result.status).sort((a, b) => a - b)).toEqual([201, 409]);
+    const current = (await read()).body;
+    expect(current.title).toBe(change.title);
+    expect(current.ticketTypes).toHaveLength(2);
+    expect(current.ticketTypes).toContainEqual(expect.objectContaining({ id: revised.id, capacity: 50 }));
+    const publish = { ...edit, version: current.version, publish: true,
+      ticketTypes: [revised, { ...balcony, id: current.ticketTypes[0].id }] };
+    await save(publish, path).expect(201);
+    await save(publish, path).expect(400);
+    await read().expect(400);
+  });
+
   it('searches Vietnamese titles and venues literally and pages tied start times', async () => {
     const events = await Promise.all([show(1), show(1), show(1)]);
     const ids = events.map((event) => event.id).sort((a: string, b: string) => a.localeCompare(b));

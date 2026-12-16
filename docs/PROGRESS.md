@@ -1,5 +1,13 @@
 ﻿# Tiến độ EventHub
 
+## Web ban tổ chức ngày 17/12/2026
+
+- [Ảnh giao diện, tài liệu tham khảo và kịch bản kiểm tra](organizer/README.md). Gộp tổng quan và danh sách, tìm không dấu, lọc kèm số lượng, trả tiêu điểm khi quay lại, soát QR liên tục và nhập mã bằng Enter. Chỉ thay đổi web cho ban tổ chức, giữ ứng dụng Expo của khách hàng.
+- Tạo sự kiện và nhiều hạng vé trong một lần gửi. `POST /api/events` nhận thêm `ticketTypes` và `publish`. `GET/POST /api/events/:id/draft` đọc và lưu toàn bộ bản nháp có `version`. API khóa hàng sự kiện, kiểm tra chủ sở hữu và từ chối phiên bản cũ. Giữ các API thêm hạng vé và công bố hiện có. Khi triển khai cần cập nhật backend trước giao diện. Không có migration mới.
+- Đã kiểm tra trên PostgreSQL tạm riêng. Backend qua build, lint, TypeScript, 1 unit, 17 e2e và 10 kiểm tra toàn vẹn. Frontend qua build, lint và 3 kiểm thử Node đã thêm vào quy trình CI.
+- Đã chạy bản dựng bằng Chrome với API thật trên máy cục bộ. Qua luồng bàn phím, chạm giả lập, nhập sai và sửa, lưu nháp, công bố, thanh toán giả lập, soát trùng, tạm dừng bán, xuất CSV có lọc, thông báo và hủy. Camera giả lập quét hai mã liên tục, giữ mã 2,5 giây chỉ gửi một yêu cầu, ngắt luồng khi tắt. Sáu trạng thái ở bốn chiều rộng từ 320 đến 1440 px không tràn ngang. axe-core không báo vi phạm trong 12 lượt quét quy tắc WCAG A/AA ở 320 và 1440 px.
+- Còn kiểm tra bằng thiết bị thật, trình đọc màn hình và người vận hành. Kết quả tự động chưa đủ để kết luận tuân thủ đầy đủ WCAG. Cấu hình và thay đổi cục bộ có từ trước vẫn để riêng.
+
 ## Bàn giao ngày 17/12/2026
 
 - Nhánh `main` có tìm kiếm và trả vé đang giữ (`71f2ed1`), thông báo và hủy sự kiện (`91222ba`), CI (`b418fbd`). [Lần chạy GitHub Actions đầu](https://github.com/vuongvii2005/High-Concurrency-Event-Ticket-Booking-System/actions/runs/49875049153) đã qua cả backend, frontend và mobile.

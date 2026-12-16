@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 360 470">
+  <defs>
+    <pattern id="lines" width="4" height="4" patternUnits="userSpaceOnUse">
+      <path stroke="#8b163e" stroke-width=".7" d="M0 2h4"/>
+    </pattern>
+    <pattern id="chairs" width="36" height="40" patternUnits="userSpaceOnUse">
+      <rect x="1" y="0" width="34" height="40" rx="12" fill="#ce4162"/>
+      <rect x="1" y="2" width="34" height="40" rx="12" fill="#521432"/>
+    </pattern>
+    <path id="star" d="M0-6Q.5-.6 4.5 0 1 .5 0 6-.5.6-4.5 0-1-.5 0-6" fill="#ffe3bb"/>
+    <g id="wing">
+      <path d="M-5 395V100C97 97 103 244 30 297Q64 340 72 395Z" fill="#671337"/>
+      <path d="M4 126Q100 192 20 293 110 211 4 126M22 119Q130 194 27 294 140 202 22 119M0 162Q61 203 18 283 72 204 0 162M15 304Q38 329 34 398H3Q22 371 15 304M26 305Q57 362 51 398H65Q60 348 26 305" fill="#a51e48"/>
+      <path d="m0 302 34-5M0 305l34-5" stroke="#ffb38d" stroke-width="1.4"/>
+      <path d="M0 195 178 100 0 75Z" fill="#a51e48"/>
+    </g>
+    <g id="boxes">
+      <path d="M0 98H26V362H0z" fill="#711138"/>
+      <path d="M0 330Q53 333 90 357v13Q51 350 0 348zm0-93q26 5 57 25v16Q30 261 0 257zm0-78 39 22v14L0 179z" fill="#e44b65"/>
+      <path d="M0 330Q53 333 90 357M0 237q26 5 57 25M0 159l39 22" fill="none" stroke="#ffbf98" stroke-width="2"/>
+    </g>
+    <clipPath id="stage"><path d="M25 390V270a155 155 0 0 1 310 0v120Z"/></clipPath>
+  </defs>
+  <path fill="#a51e48" d="M0 0h360v470H0z"/>
+  <g clip-path="url(#stage)">
+    <path fill="#f16c70" d="M0 111h360v292H0z"/>
+    <circle cx="180" cy="272" r="70" fill="#ffdda6"/>
+    <path fill="#ffd4a4" d="M60 243h114l-83 4zm102 22h166l-13-4zm47-35h87l-27 3zM68 284h138l-147 5z"/>
+    <path d="M0 270 58 235 121 289 143 282 196 318 278 263 363 303v90H0Z" fill="#de445e"/>
+    <path d="M0 270 58 235 121 289 143 282 196 318 278 263 363 303v90H0Z" fill="url(#lines)"/>
+    <path fill="#a51e48" d="M0 291 46 274 86 305 110 299 207 346 0 380zm360-32-57 24-48 33-18-3-148 65h271z"/>
+    <path fill="#691438" d="m0 291 149 68 49-10 34-14 37-5 91-44v110H0z"/>
+    <path stroke="#ffb78e" d="M0 375h360M0 379h360"/>
+    <use href="#wing"/><use href="#wing" transform="translate(360) scale(-1 1)"/>
+    <use href="#star" x="134" y="168"/><use href="#star" x="253" y="199"/>
+    <use href="#star" transform="translate(195 187) scale(.6)"/>
+    <use href="#star" transform="translate(102 218) scale(.65)"/>
+    <g fill="#6e1838">
+      <path id="bird" d="M163 245q6-2 11 1 3-6 10-6-6 2-9 10-5-5-12-5"/>
+      <use href="#bird" transform="translate(81 70) scale(.7)"/>
+      <use href="#bird" transform="translate(122 80) scale(.55)"/>
+    </g>
+  </g>
+  <g fill="none" stroke="#ffae87">
+    <path stroke-width="2" d="M25 390V270a155 155 0 0 1 310 0v120"/>
+    <path d="M21 390V270a159 159 0 0 1 318 0v120"/>
+    <path stroke-dasharray=".1 9.2" stroke-width="3" stroke-linecap="round" d="M14 390V270a166 166 0 0 1 332 0v120"/>
+    <path d="M8 390V270a172 172 0 0 1 344 0v120M4 390V270a176 176 0 0 1 352 0v120"/>
+  </g>
+  <path fill="#501332" d="M0 380h360v90H0z"/>
+  <use href="#boxes"/><use href="#boxes" transform="translate(360) scale(-1 1)"/>
+  <path fill="url(#chairs)" transform="translate(0 384)" d="M0 0h360v40H0z"/>
+  <path fill="url(#chairs)" transform="translate(-18 402)" d="M0 0h396v40H0z"/>
+  <path fill="url(#chairs)" transform="translate(0 424)" d="M0 0h360v40H0z"/>
+  <path fill="url(#chairs)" transform="translate(-18 448)" d="M0 0h396v40H0z"/>
+</svg>

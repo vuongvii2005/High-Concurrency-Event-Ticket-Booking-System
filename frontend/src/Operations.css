@@ -1,87 +1,400 @@
-.workspace, .reports, .operation-grid, .event-name, .operations { min-width: 0; overflow-wrap: anywhere }
-.operations { font-variant-numeric: tabular-nums; font-size: 14px }
-.operations h1 { font-size: 25px; margin: 12px 0 6px }
-.operations .page-head { align-items: center }
-.sales-bar { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin-bottom: 18px }
-.sales-bar .muted { margin-top: 3px }
-.operations .export { margin-left: auto; padding: 6px 0 }
-.operations .export:disabled { cursor: default }
-.reports .section-head { flex-wrap: wrap }
-.operation-grid { display: grid; grid-template-columns: minmax(275px, 1fr) minmax(0, 2fr); gap: 20px; align-items: start }
-.reports { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) }
-.gate h2 { margin-bottom: 6px }
-.changes h2 { margin-bottom: 12px }
-.changes details { border-top: 1px solid var(--line) }
-.changes summary { padding: 14px 0; font-weight: 600; cursor: pointer }
-.changes form { padding-bottom: 12px }
-.changes .danger summary, .changes .danger button { color: #93192d }
-.changes p { line-height: 1.55; margin-bottom: 0 }
-.changes .update p { margin: 4px 0 16px; white-space: pre-line }
-.changes textarea { resize: vertical }
-.gate p { line-height: 1.55 }
-.gate .primary { width: 100%; margin: 18px 0; min-height: 44px }
-.gate video { width: 100%; aspect-ratio: 4/3; object-fit: cover; border-radius: 6px; margin-top: 12px }
-.gate .form-grid { gap: 10px }
-.operations .secondary, .operations select {
+.panel {
+  padding: 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.operations {
+  margin-top: -20px;
+}
+.operations .page-head {
+  margin-bottom: 24px;
+}
+.operations .section-head {
+  margin-bottom: 14px;
+  gap: 12px;
+}
+.operations select {
+  width: auto;
+  margin: 0;
+}
+.operations .payment-note {
+  margin: -4px 0 12px;
+  font-size: 13px;
+}
+.notice:not(:empty) + .operations {
+  margin-top: 0;
+}
+.operations .empty {
+  color: var(--muted);
+}
+.operations .secondary {
+  flex-shrink: 0;
+}
+.operations .pagination {
+  align-items: center;
+}
+.operations .error {
+  margin-bottom: 14px;
+}
+.workspace,
+.reports,
+.operation-grid,
+.event-name,
+.operations {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.operations {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.operations h1 {
+  font-size: 25px;
+  margin: 0 0 6px;
+}
+.operations .page-head {
+  align-items: center;
+}
+.operation-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.sales-bar {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+}
+.sales-bar strong {
+  font-weight: 500;
+}
+.sales-bar .muted {
+  max-width: 220px;
+}
+.sales-bar .muted {
+  margin-top: 3px;
+}
+.operations .export {
+  margin-left: auto;
+  padding: 6px 0;
+}
+.operations .export:disabled {
+  cursor: default;
+}
+.reports .section-head {
+  flex-wrap: wrap;
+}
+.operation-grid {
+  display: grid;
+  grid-template-columns: minmax(275px, 1fr) minmax(0, 2fr);
+  gap: 20px;
+  align-items: start;
+}
+.reports {
+  display: grid;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.gate h2 {
+  margin-bottom: 6px;
+}
+.changes h2 {
+  margin-bottom: 12px;
+}
+.changes details {
+  border-top: 1px solid var(--line);
+}
+.changes summary {
+  padding: 14px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+.changes form {
+  padding-bottom: 12px;
+}
+.changes .danger summary,
+.changes .danger button {
+  color: #93192d;
+}
+.changes p {
+  line-height: 1.55;
+  margin-bottom: 0;
+}
+.changes .update p {
+  margin: 4px 0 16px;
+  white-space: pre-line;
+}
+.changes textarea {
+  resize: vertical;
+}
+.gate p {
+  line-height: 1.55;
+}
+.gate .primary {
+  width: 100%;
+  margin: 18px 0;
+  min-height: 44px;
+}
+.gate video {
+  width: 100%;
+  aspect-ratio: 4/3;
+  object-fit: cover;
+  border-radius: 6px;
+  margin-top: 12px;
+}
+.gate .form-grid {
+  gap: 10px;
+}
+.operations .secondary,
+.operations select {
   background: var(--surface);
   color: var(--ink);
   font: inherit;
   font-weight: 500;
-  border: 1px solid #cdd1d4;
+  border: 1px solid var(--control);
   border-radius: 6px;
   padding: 9px 12px;
   white-space: nowrap;
 }
-.operations .secondary:hover { background: var(--ground) }
-.operations .text-button:hover { text-decoration: underline }
-.operations :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
-.response { display: grid; gap: 6px; margin-top: 16px; border-radius: 6px; padding: 16px; font-size: 13px }
-.response strong { font-size: 19px; letter-spacing: -.02em }
-.admitted { color: #0c583f; background: #e4f6ec }
-.denied { color: #93192d; background: #ffedf0 }
-.admissions { color: var(--accent-ink); font-size: 26px }
-.admissions small { font-size: 13px; color: var(--muted); font-weight: 500 }
-.operations progress { display: block; width: 100%; height: 8px; margin-bottom: 16px; border: 0; border-radius: 6px; overflow: hidden; background: var(--accent-soft); accent-color: var(--accent) }
-.operations progress::-webkit-progress-bar { background: var(--accent-soft) }
-.operations progress::-webkit-progress-value { background: var(--accent) }
-.table-wrap { max-width: 100%; overflow-x: auto; container-type: inline-size }
-.operations table { width: 100%; border-collapse: collapse; text-align: right; font-size: 14px }
-.operations th, .operations td { padding: 12px 6px; font-weight: 400; white-space: nowrap }
-.operations tr > :first-child { text-align: left; padding-left: 0; white-space: normal; min-width: 72px }
-.operations tr > :last-child { padding-right: 0 }
-.operations tbody th { font-weight: 600 }
-.operations thead th, .operations tbody small { font-size: 12px; color: var(--muted); font-weight: 400 }
-.operations tbody small { display: block; margin-top: 4px }
-.operations tbody tr { border-top: 1px solid var(--line) }
-.operations tbody tr:hover { background: var(--ground) }
-.pagination { display: flex; justify-content: flex-end; gap: 18px; padding-top: 14px; border-top: 1px solid var(--line) }
+.operations .secondary:hover {
+  background: var(--ground);
+}
+.operations .text-button:hover {
+  text-decoration: underline;
+}
+
+.response {
+  display: grid;
+  gap: 6px;
+  margin-top: 16px;
+  border-radius: 6px;
+  padding: 16px;
+  font-size: 13px;
+}
+.response strong {
+  font-size: 19px;
+  letter-spacing: -0.02em;
+}
+.admitted {
+  color: #0c583f;
+  background: #e4f6ec;
+}
+.denied {
+  color: #93192d;
+  background: #ffedf0;
+}
+.admissions {
+  color: var(--accent-ink);
+  font-size: 26px;
+}
+.admissions small {
+  font-size: 13px;
+  color: var(--muted);
+  font-weight: 500;
+}
+.operations progress {
+  display: block;
+  width: 100%;
+  height: 8px;
+  margin-bottom: 16px;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--accent-soft);
+  accent-color: var(--accent);
+}
+.operations progress::-webkit-progress-bar {
+  background: var(--accent-soft);
+}
+.operations progress::-webkit-progress-value {
+  background: var(--accent);
+}
+.table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  container-type: inline-size;
+}
+.operations table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: 14px;
+}
+.operations th,
+.operations td {
+  padding: 12px 6px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.operations tr > :first-child {
+  text-align: left;
+  padding-left: 0;
+  white-space: normal;
+  min-width: 72px;
+}
+.operations tr > :last-child {
+  padding-right: 0;
+}
+.operations tbody th {
+  font-weight: 600;
+}
+.operations thead th,
+.operations tbody small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.operations tbody small {
+  display: block;
+  margin-top: 4px;
+}
+.operations tbody tr {
+  border-top: 1px solid var(--line);
+}
+.operations tbody tr:hover {
+  background: var(--ground);
+}
+.pagination {
+  display: flex;
+  justify-content: flex-end;
+  gap: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
 @container (max-width: 490px) {
-  .operations table, .operations tbody { display: block }
-  .operations thead { position: absolute; clip-path: inset(50%); height: 1px; overflow: hidden }
-  .operations tbody tr { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; padding: 14px 0 }
-  .operations .inventory tr { grid-template-columns: repeat(5, 1fr); gap: 6px }
-  .operations tr > th:first-child { grid-column: 1/-1; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; padding: 0 }
-  .operations td { white-space: normal; padding: 0; text-align: left }
-  .operations td:last-child { text-align: right }
-  .operations td::before { content: attr(data-label); display: block; font-weight: 400; color: var(--muted); font-size: 12px; margin-bottom: 4px }
-  .operations tr:last-child { padding-bottom: 0 }
+  .operations table,
+  .operations tbody {
+    display: block;
+  }
+  .operations thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    white-space: normal;
+    overflow: hidden;
+  }
+  .operations tbody tr {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    gap: 10px;
+    padding: 14px 0;
+  }
+  .operations .inventory tr {
+    grid-template-columns: repeat(5, 1fr);
+    gap: 6px;
+  }
+  .operations tr > th:first-child {
+    grid-column: 1/-1;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 0;
+  }
+  .operations td {
+    white-space: normal;
+    padding: 0;
+    text-align: left;
+  }
+  .operations td:last-child {
+    text-align: right;
+  }
+  .operations td::before {
+    content: attr(data-label);
+    display: block;
+    font-weight: 400;
+    color: var(--muted);
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .operations tr:last-child {
+    padding-bottom: 0;
+  }
 }
 @container (max-width: 345px) {
-  .operations .inventory tr { grid-template-columns: repeat(3, 1fr); gap: 12px }
-  .operations .inventory td:last-child { text-align: left }
+  .operations .inventory tr {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+  .operations .inventory td:last-child {
+    text-align: left;
+  }
 }
-@media (max-width: 1120px) {
-  .operation-grid { grid-template-columns: 1fr }
-  .gate video { max-width: 360px }
-  .reports, .operation-grid { gap: 14px }
+@media (max-width: 960px) {
+  .operation-grid {
+    grid-template-columns: 1fr;
+  }
+  .operations .page-head {
+    flex-wrap: wrap;
+  }
+  .reports:has(.gate) {
+    display: contents;
+  }
+  .changes {
+    order: 1;
+  }
+  .gate video {
+    max-width: 360px;
+  }
+  .reports,
+  .operation-grid {
+    gap: 14px;
+  }
 }
 @media (max-width: 600px) {
-  .operations .page-head { gap: 10px; margin-bottom: 18px; align-items: start }
-  .operations h1 { font-size: 22px }
-  .operations .section-head { flex-wrap: wrap }
-  .operations table, .operations select { font-size: 13px }
-  .operations .form-grid input { font-size: 16px }
-  .event-row { flex-wrap: wrap }
-  .sidebar { gap: 10px }
-  .brand-sub { display: none }
+  .operations .page-head {
+    gap: 10px;
+    margin-bottom: 18px;
+    align-items: start;
+  }
+  .operations h1 {
+    font-size: 22px;
+  }
+  .operations .section-head {
+    flex-wrap: wrap;
+  }
+  .operations table,
+  .operations select {
+    font-size: 13px;
+  }
+  .operations .form-grid input {
+    font-size: 16px;
+  }
+  .panel {
+    padding: 16px;
+  }
+  .sales-bar {
+    width: 100%;
+    gap: 10px;
+    flex-shrink: 1;
+  }
+  .sales-bar .muted {
+    max-width: 180px;
+  }
+  .operations .section-head h2 {
+    margin-right: auto;
+  }
+  .operations .section-head:has(select) h2 {
+    width: 100%;
+  }
+  .operations .export {
+    margin-left: 0;
+  }
+  .operations .section-head select {
+    font-size: 16px;
+    padding: 7px 6px;
+  }
+  .operations .page-head {
+    flex-wrap: wrap;
+  }
+
+  .operations {
+    margin-top: -10px;
+  }
 }

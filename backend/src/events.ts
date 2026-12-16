@@ -71,38 +71,66 @@ export class EventsService {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
     return this.db.query('SELECT id,title,status,starts_at,venue_name,sales_paused FROM events WHERE organizer_id=$1 OR $2=$3 ORDER BY created_at DESC', [actor.id, actor.role, 'ADMIN']);
   }
-  async create(actor: Actor, input: unknown) {
+
+  async draft(actor: Actor, id: string) {
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      const event = await this.owned(actor, id, manager);
+      if (event.status !== 'draft') throw new BadRequestException('Event is not a draft');
+      const ticketTypes = await manager.query(
+        'SELECT id,name,price,capacity,sale_starts_at,sale_ends_at FROM ticket_types WHERE event_id=$1 ORDER BY price,name',
+        [id],
+      );
+      return { ...event, ticketTypes };
+    });
+  }
+
+  async saveDraft(actor: Actor, input: unknown, eventId?: string) {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
     const body = fields(input);
+    const tickets = body.ticketTypes === undefined ? [] : body.ticketTypes;
+    if (!Array.isArray(tickets) || (body.publish !== undefined && typeof body.publish !== 'boolean')) {
+      throw new BadRequestException('Invalid draft');
+    }
     const title = stringField(body.title, 'title', 200);
     const venue = stringField(body.venueName, 'venueName', 200);
     const starts = date(body.startsAt, 'startsAt');
     const ends = date(body.endsAt, 'endsAt');
     if (starts <= new Date() || ends <= starts) throw new BadRequestException('Invalid event time');
     const description = typeof body.description === 'string' ? body.description.slice(0, 10000) : null;
-    const slug = `event-${randomUUID()}`;
-    const rows = await this.db.query('INSERT INTO events(organizer_id,slug,title,description,venue_name,starts_at,ends_at) VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *', [actor.id, slug, title, description, venue, starts, ends]);
-    return rows[0];
-  }
-  async addType(actor: Actor, eventId: string, input: unknown) {
-    const body = fields(input);
-    const name = stringField(body.name, 'name', 100);
-    const price = integer(body.price, 'price', 1_000_000_000);
-    const capacity = integer(body.capacity, 'capacity', 1_000_000);
-    const starts = date(body.saleStartsAt, 'saleStartsAt');
-    const ends = date(body.saleEndsAt, 'saleEndsAt');
-    if (capacity === 0 || ends <= starts) throw new BadRequestException('Invalid ticket sale');
     return this.db.transaction(async (manager) => {
-      const event = await this.owned(actor, eventId, manager, 'FOR UPDATE');
-      if (event.status !== 'draft') throw new BadRequestException('Ticket classes can only be added to draft events');
-      if (starts >= event.starts_at) throw new BadRequestException('Cần mở bán trước giờ diễn ra sự kiện.');
-      const [ticket] = await manager.query(
-        `INSERT INTO ticket_types(event_id,name,price,capacity,sale_starts_at,sale_ends_at)
-         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (event_id,name) DO NOTHING RETURNING *`,
-        [eventId, name, price, capacity, starts, ends],
-      );
-      if (!ticket) throw new ConflictException('Hạng vé này đã tồn tại.');
-      return ticket;
+      const remaining = new Set<string>();
+      if (eventId) {
+        const current = await this.owned(actor, eventId, manager, 'FOR UPDATE');
+        if (current.status !== 'draft') throw new BadRequestException('Event is not a draft');
+        if (current.version !== body.version) {
+          throw new ConflictException('Bản nháp đã thay đổi. Mở lại sự kiện để xem phiên bản mới nhất.');
+        }
+        const saved = await manager.query('SELECT id FROM ticket_types WHERE event_id=$1', [eventId]);
+        for (const ticket of saved) remaining.add(ticket.id);
+      }
+      const [event] = eventId
+        ? await manager.query(
+          `WITH edited AS (
+             UPDATE events SET title=$2,description=$3,venue_name=$4,starts_at=$5,ends_at=$6,updated_at=clock_timestamp()
+             WHERE id=$1 RETURNING *
+           ) SELECT * FROM edited`,
+          [eventId, title, description, venue, starts, ends],
+        )
+        : await manager.query(
+          `INSERT INTO events(organizer_id,slug,title,description,venue_name,starts_at,ends_at)
+           VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING *`,
+          [actor.id, 'event-' + randomUUID(), title, description, venue, starts, ends],
+        );
+      // Existing tiers must be supplied exactly once. Omitting one never deletes it.
+      for (const ticket of tickets) {
+        const { id } = fields(ticket);
+        if (id !== undefined && (typeof id !== 'string' || !remaining.delete(id))) {
+          throw new BadRequestException('Invalid ticket ID');
+        }
+        await this.saveType(manager, event.id, starts, ticket, id);
+      }
+      if (remaining.size) throw new BadRequestException('Bản nháp còn hạng vé chưa được gửi.');
+      return body.publish ? this.publishDraft(manager, event.id) : event;
     });
   }
 
@@ -110,17 +138,60 @@ export class EventsService {
     return this.db.transaction(async (manager) => {
       const event = await this.owned(actor, id, manager, 'FOR UPDATE');
       if (event.status !== 'draft') throw new BadRequestException('Event is not a draft');
-      const [updated] = await manager.query(
-        `WITH published AS (
-           UPDATE events SET status='published',updated_at=now()
-           WHERE id=$1 AND starts_at>now() AND EXISTS(
-             SELECT 1 FROM ticket_types WHERE event_id=$1 AND sale_ends_at>now())
-           RETURNING *
-         ) SELECT * FROM published`, [id],
-      );
-      if (!updated) throw new BadRequestException('Sự kiện cần có hạng vé còn thời gian mở bán và chưa bắt đầu.');
-      return updated;
+      return this.publishDraft(manager, id);
     });
+  }
+
+  private async publishDraft(manager: EntityManager, id: string) {
+    const [updated] = await manager.query(
+      `WITH published AS (
+         UPDATE events SET status='published',updated_at=now()
+         WHERE id=$1 AND starts_at>now() AND EXISTS(
+           SELECT 1 FROM ticket_types WHERE event_id=$1 AND sale_ends_at>now())
+         RETURNING *
+       ) SELECT * FROM published`, [id],
+    );
+    if (!updated) throw new BadRequestException('Sự kiện cần có hạng vé còn thời gian mở bán và chưa bắt đầu.');
+    return updated;
+  }
+
+  async addType(actor: Actor, eventId: string, input: unknown) {
+    return this.db.transaction(async (manager) => {
+      const event = await this.owned(actor, eventId, manager, 'FOR UPDATE');
+      if (event.status !== 'draft') throw new BadRequestException('Ticket classes can only be added to draft events');
+      await manager.query('UPDATE events SET updated_at=clock_timestamp() WHERE id=$1', [eventId]);
+      return this.saveType(manager, eventId, event.starts_at, input);
+    });
+  }
+
+  private async saveType(manager: EntityManager, eventId: string, eventStart: Date, input: unknown, ticketId?: string) {
+    const body = fields(input);
+    const name = stringField(body.name, 'name', 100);
+    const price = integer(body.price, 'price', 1_000_000_000);
+    const capacity = integer(body.capacity, 'capacity', 1_000_000);
+    const starts = date(body.saleStartsAt, 'saleStartsAt');
+    const ends = date(body.saleEndsAt, 'saleEndsAt');
+    if (capacity === 0 || ends <= starts) throw new BadRequestException('Invalid ticket sale');
+    if (starts >= eventStart) throw new BadRequestException('Cần mở bán trước giờ diễn ra sự kiện.');
+    if (ticketId) {
+      try {
+        await manager.query(
+          `UPDATE ticket_types SET name=$3,price=$4,capacity=$5,sale_starts_at=$6,sale_ends_at=$7,updated_at=now()
+           WHERE event_id=$1 AND id=$2`, [eventId, ticketId, name, price, capacity, starts, ends],
+        );
+      } catch (error) {
+        if ((error as { code?: string }).code === '23505') throw new ConflictException('Hạng vé này đã tồn tại.');
+        throw error;
+      }
+      return;
+    }
+    const [ticket] = await manager.query(
+      `INSERT INTO ticket_types(event_id,name,price,capacity,sale_starts_at,sale_ends_at)
+       VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (event_id,name) DO NOTHING RETURNING *`,
+      [eventId, name, price, capacity, starts, ends],
+    );
+    if (!ticket) throw new ConflictException('Hạng vé này đã tồn tại.');
+    return ticket;
   }
 
   async sales(actor: Actor, id: string, input: unknown) {
@@ -273,11 +344,11 @@ export class EventsService {
   }
 
   private async owned(actor: Actor, id: string, manager: EntityManager, lock: 'FOR SHARE' | 'FOR UPDATE' | '' = ''):
-    Promise<{ title: string; description: string | null; status: string; starts_at: Date; sales_paused: boolean }> {
+    Promise<{ version: string; ends_at: Date; venue_name: string; title: string; description: string | null; status: string; starts_at: Date; sales_paused: boolean }> {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
     if (!uuid.test(id)) throw new BadRequestException('Invalid event ID');
     const rows = await manager.query(
-      `SELECT organizer_id,title,description,status,starts_at,sales_paused FROM events WHERE id=$1 ${lock}`, [id],
+      `SELECT updated_at::text AS version,organizer_id,title,description,status,starts_at,ends_at,venue_name,sales_paused FROM events WHERE id=$1 ${lock}`, [id],
     );
     if (!rows[0]) throw new NotFoundException('Event not found');
     if (actor.role !== 'ADMIN' && rows[0].organizer_id !== actor.id) throw new ForbiddenException();
@@ -316,7 +387,13 @@ export class EventsController {
     return this.events.checkIn(request.actor, id, body);
   }
   @Get(':id') get(@Param('id') id: string) { return this.events.get(id); }
-  @Post() @UseGuards(AuthGuard) create(@Req() request: AuthRequest, @Body() body: unknown) { return this.events.create(request.actor, body); }
+  @Post() @UseGuards(AuthGuard) create(@Req() request: AuthRequest, @Body() body: unknown) { return this.events.saveDraft(request.actor, body); }
+  @Get(':id/draft') @UseGuards(AuthGuard)
+  draft(@Req() request: AuthRequest, @Param('id') id: string) { return this.events.draft(request.actor, id); }
+  @Post(':id/draft') @UseGuards(AuthGuard)
+  saveDraft(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.events.saveDraft(request.actor, body, id);
+  }
   @Post(':id/ticket-types') @UseGuards(AuthGuard) addType(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) { return this.events.addType(request.actor, id, body); }
   @Post(':id/publish') @UseGuards(AuthGuard) publish(@Req() request: AuthRequest, @Param('id') id: string) { return this.events.publish(request.actor, id); }
 }

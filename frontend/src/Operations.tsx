@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import QrScanner from 'qr-scanner'
 import { downloadOrders, request } from './api'
+import { scanHandler } from './events'
 import './Operations.css'
 
 const statuses = { held: 'Đang giữ', confirmed: 'Đã xác nhận', expired: 'Hết hạn', cancelled: 'Đã hủy' }
@@ -44,6 +45,7 @@ type Props = {
   token: string
   onBack: () => void
   onCancelled: () => void
+  onSales: (paused: boolean) => void
 }
 
 function CheckIn({ path, token, refresh }: { path: string; token: string; refresh: () => void }) {
@@ -68,10 +70,20 @@ function CheckIn({ path, token, refresh }: { path: string; token: string; refres
     [],
   )
 
+  useEffect(() => {
+    if (!scanning || !result) return
+    const timeout = window.setTimeout(() => setResult(null), 3500)
+    return () => window.clearTimeout(timeout)
+  }, [scanning, result])
+
   async function submit(code: string) {
     setResult(null)
     setError('')
     if (busy) return
+    if (input.current && !input.current.disabled) {
+      input.current.focus({ preventScroll: true })
+      input.current.select()
+    }
     if (!/^[a-f0-9-]{36}$/i.test(code)) {
       setResult({ result: 'invalid' })
       return
@@ -94,12 +106,11 @@ function CheckIn({ path, token, refresh }: { path: string; token: string; refres
     setError('')
     setResult(null)
     setScanning(true)
+    const scan = scanHandler(submit)
     const camera = new QrScanner(
       video.current,
       ({ data }) => {
-        if (scanner.current !== camera) return
-        stop()
-        void submit(data.trim())
+        if (scanner.current === camera) void scan(data.trim())
       },
       { preferredCamera: 'environment', returnDetailedScanResult: true },
     )
@@ -116,12 +127,24 @@ function CheckIn({ path, token, refresh }: { path: string; token: string; refres
   return (
     <section className="panel gate">
       <h2>Soát vé</h2>
-      <p className="muted">Vé hợp lệ sẽ được đánh dấu đã dùng ngay khi quét hoặc xác nhận mã.</p>
+      <p className="muted">Quét hoặc xác nhận mã sẽ đánh dấu vé hợp lệ là đã dùng.</p>
       <video ref={video} hidden={!scanning} playsInline muted aria-label="Camera quét mã vé" />
       <button className="primary" disabled={busy} onClick={scanning ? stop : () => void start()}>
+        <svg
+          aria-hidden="true"
+          width="19"
+          height="19"
+          viewBox="0 0 20 20"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+        >
+          <path d="M2 7V2h5m6 0h5v5m0 6v5h-5M7 18H2v-5M1 10h18" />
+        </svg>
         {scanning ? 'Tắt camera' : 'Quét mã QR'}
       </button>
       <form
+        hidden={scanning}
         className="form-grid"
         onSubmit={(e) => {
           e.preventDefault()
@@ -137,7 +160,8 @@ function CheckIn({ path, token, refresh }: { path: string; token: string; refres
             spellCheck={false}
             required
             maxLength={64}
-            disabled={scanning || busy}
+            disabled={scanning}
+            readOnly={busy}
             onChange={() => {
               setResult(null)
               setError('')
@@ -148,7 +172,10 @@ function CheckIn({ path, token, refresh }: { path: string; token: string; refres
           {busy ? 'Đang kiểm tra…' : 'Xác nhận mã'}
         </button>
       </form>
-      <div role="status" aria-live="polite">
+      <div role="status" aria-live="polite" aria-atomic="true">
+        {scanning && (
+          <p className="muted">{busy ? 'Đang kiểm tra…' : 'Camera đang bật. Đưa từng mã QR vào khung hình.'}</p>
+        )}
         {error && <p className="error">{error}</p>}
         {result && (
           <div className={result.result === 'accepted' ? 'response admitted' : 'response denied'}>
@@ -168,7 +195,7 @@ function EventChanges({
   report,
   onCancelled,
   refresh,
-}: Omit<Props, 'onBack'> & {
+}: Omit<Props, 'onBack' | 'onSales'> & {
   report: Report
   refresh: () => void
 }) {
@@ -274,13 +301,15 @@ function EventChanges({
   )
 }
 
-export function Operations({ event, token, onBack, onCancelled }: Props) {
+export function Operations({ event, token, onBack, onCancelled, onSales }: Props) {
   const path = '/events/' + event.id
   const [status, setStatus] = useState('')
   const [page, setPage] = useState(1)
   const [report, setReport] = useState<Report>()
   const [error, setError] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [loaded, setLoaded] = useState(-1)
+  const loading = revision !== loaded
   const [action, setAction] = useState<'sales' | 'csv'>()
   const [actionError, setActionError] = useState('')
   const refresh = () => setRevision((value) => value + 1)
@@ -291,12 +320,16 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
     request<Report>(path + '/operations' + query, 'GET', undefined, token)
       .then((data) => {
         if (active) {
+          setLoaded(revision)
           setReport(data)
           setError(false)
         }
       })
       .catch(() => {
-        if (active) setError(true)
+        if (active) {
+          setError(true)
+          setLoaded(revision)
+        }
       })
     return () => {
       active = false
@@ -316,6 +349,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
           { paused: !report.sales_paused },
           token,
         )
+        onSales(next.sales_paused)
         setReport((current) => current && { ...current, ...next })
         refresh()
       }
@@ -332,7 +366,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
 
   function changePage(next: number) {
     setPage(next)
-    setReport(undefined)
+    refresh()
   }
 
   const cancelled = event.status === 'cancelled' || report?.status === 'cancelled'
@@ -341,35 +375,33 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
 
   return (
     <div className="operations">
+      <div className="operation-nav">
+        <button className="text-button" onClick={onBack}>
+          ← Sự kiện
+        </button>
+        <button className="text-button" onClick={refresh} disabled={loading}>
+          {loading ? 'Đang tải…' : 'Làm mới'}
+        </button>
+      </div>
       <header className="page-head">
         <div>
-          <button className="text-button" onClick={onBack}>
-            ← Danh sách sự kiện
-          </button>
-          <h1>{event.title}</h1>
+          <h1 tabIndex={-1}>{event.title}</h1>
           <p className="muted">
             {event.venue_name} · {new Date(event.starts_at).toLocaleString('vi-VN')}
           </p>
         </div>
-        <button className="secondary" onClick={refresh}>
-          Cập nhật
-        </button>
+        {report && !error && !cancelled && (
+          <section className="sales-bar" aria-label="Quản lý bán vé">
+            <div role="status">
+              <strong>{report.sales_paused ? 'Đang tạm dừng bán vé' : 'Bán vé theo lịch'}</strong>
+              {report.sales_paused && <p className="muted">Đơn đang giữ vẫn thanh toán được.</p>}
+            </div>
+            <button className="secondary" disabled={!!action || loading} onClick={() => void manage('sales')}>
+              {action === 'sales' ? 'Đang cập nhật…' : report.sales_paused ? 'Mở bán lại' : 'Tạm dừng bán'}
+            </button>
+          </section>
+        )}
       </header>
-      {report && !error && !cancelled && (
-        <section className="sales-bar" aria-label="Quản lý bán vé">
-          <div role="status">
-            <strong>{report.sales_paused ? 'Đang tạm dừng bán vé' : 'Bán vé theo lịch'}</strong>
-            <p className="muted">
-              {report.sales_paused
-                ? 'Khách vẫn có thể thanh toán đơn đang giữ.'
-                : 'Tạm dừng chỉ chặn lượt giữ vé mới.'}
-            </p>
-          </div>
-          <button className="secondary" disabled={!!action} onClick={() => void manage('sales')}>
-            {action === 'sales' ? 'Đang cập nhật…' : report.sales_paused ? 'Mở bán lại' : 'Tạm dừng bán'}
-          </button>
-        </section>
-      )}
       {actionError && (
         <p role="alert" className="error">
           {actionError}
@@ -378,7 +410,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
       <div className="operation-grid">
         <div className="reports">
           {!cancelled && <CheckIn path={path} token={token} refresh={refresh} />}
-          {report && !error && (
+          {report && !error && (!cancelled || report.status === 'cancelled') && (
             <EventChanges
               event={event}
               token={token}
@@ -395,7 +427,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
         <div className="reports">
           {error ? (
             <p className="error" role="alert">
-              Không tải được báo cáo. Bấm Cập nhật để thử lại.
+              Không tải được báo cáo. Bấm Làm mới để thử lại.
             </p>
           ) : !report ? (
             <p role="status">Đang tải báo cáo…</p>
@@ -441,7 +473,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
                   <h2>Đơn đặt vé</h2>
                   <button
                     className="text-button export"
-                    disabled={!!action || !report.orders.length}
+                    disabled={!!action || loading || !report.orders.length}
                     onClick={() => void manage('csv')}
                     title="Tải tất cả đơn khớp bộ lọc, bao gồm các trang khác"
                   >
@@ -463,7 +495,10 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
                     ))}
                   </select>
                 </div>
-                {report.orders.length ? (
+                <p className="muted payment-note">Thanh toán giả lập</p>
+                {loading ? (
+                  <p role="status">Đang cập nhật đơn…</p>
+                ) : report.orders.length ? (
                   <div className="table-wrap">
                     <table aria-label="Đơn đặt vé">
                       <thead>
@@ -482,7 +517,9 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
                               <small>{new Date(order.created_at).toLocaleString('vi-VN')}</small>
                             </th>
                             <td data-label="Trạng thái">{statuses[order.status]}</td>
-                            <td data-label="Đã soát / Vé">{order.checked_in} / {order.quantity}</td>
+                            <td data-label="Đã soát / Vé">
+                              {order.checked_in} / {order.quantity}
+                            </td>
                             <td data-label="Tổng tiền">
                               {Number(order.total_amount).toLocaleString('vi-VN', {
                                 style: 'currency',
@@ -499,13 +536,17 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
                 )}
                 {(page > 1 || report.hasNext) && (
                   <div className="pagination">
-                    <button className="text-button" disabled={page === 1} onClick={() => changePage(page - 1)}>
+                    <button
+                      className="text-button"
+                      disabled={loading || page === 1}
+                      onClick={() => changePage(page - 1)}
+                    >
                       Trước
                     </button>
                     Trang {page}
                     <button
                       className="text-button"
-                      disabled={!report.hasNext}
+                      disabled={loading || !report.hasNext}
                       onClick={() => changePage(page + 1)}
                     >
                       Sau
