@@ -59,6 +59,15 @@ Trang quản trị mặc định ở `http://localhost:5173`. Với Android Emul
 
 Xem [API soát vé và báo cáo](docs/ARCHITECTURE.md) và [hướng dẫn cơ sở dữ liệu](docs/database.md).
 
+## Quản lý sau công bố
+
+- Khách có thể tìm tên hoặc địa điểm không dấu, lọc theo ngày, xem sự kiện còn vé và hủy một đơn đang giữ. Vé đã thanh toán giả lập không thể tự hủy.
+- Mở sự kiện trên EventHub Studio để tạm dừng nhận đơn mới, mở bán lại, đăng thông báo hoặc cập nhật mô tả. Tạm dừng vẫn cho phép thanh toán các đơn đã giữ.
+- **Xuất CSV** tải tất cả đơn khớp với bộ lọc, bao gồm số vé từng đơn và số lượt đã vào cửa. Không xuất mã QR hoặc thông tin liên hệ của khách.
+- **Hủy sự kiện** là thao tác không thể hoàn tác. Chỉ dùng trước giờ bắt đầu khi chưa có vé nào đã soát. Chủ sự kiện hoặc ADMIN phải nhập đúng tên và lý do hủy. Các khoản thanh toán giả lập được đánh dấu hoàn tiền. Không có giao dịch tiền thật.
+
 ## Kiểm thử
+
+[GitHub Actions](https://github.com/vuongvii2005/High-Concurrency-Event-Ticket-Booking-System/actions/workflows/verify.yml) chạy ba tác vụ độc lập khi mở PR hoặc đẩy lên `main`. Tác vụ backend thiết lập PostgreSQL riêng và chạy migration, kiểm tra toàn vẹn, unit test và e2e. Hai tác vụ còn lại kiểm tra build web và đóng gói Expo cho Android, iOS và web.
 
 Trong `backend/`, chạy `npm test` và `npm run test:e2e`. Để chạy cả bộ kiểm thử vòng đời vé, cấu hình PostgreSQL riêng có `DB_NAME` kết thúc bằng `_test`, chạy migration vào đó rồi chạy e2e. Bộ này tạo dữ liệu thử và giữ lại các giao dịch đã commit.

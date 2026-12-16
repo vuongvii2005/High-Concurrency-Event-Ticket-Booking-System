@@ -32,6 +32,7 @@ type Report = {
     status: keyof typeof statuses
     created_at: string
     quantity: number
+    checked_in: number
     total_amount: string
     currency: string
   }[]
@@ -469,7 +470,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
                         <tr>
                           <th>Mã đơn</th>
                           <th>Trạng thái</th>
-                          <th>Vé</th>
+                          <th>Đã soát / Vé</th>
                           <th>Tổng tiền</th>
                         </tr>
                       </thead>
@@ -481,7 +482,7 @@ export function Operations({ event, token, onBack, onCancelled }: Props) {
                               <small>{new Date(order.created_at).toLocaleString('vi-VN')}</small>
                             </th>
                             <td data-label="Trạng thái">{statuses[order.status]}</td>
-                            <td data-label="Vé">{order.quantity}</td>
+                            <td data-label="Đã soát / Vé">{order.checked_in} / {order.quantity}</td>
                             <td data-label="Tổng tiền">
                               {Number(order.total_amount).toLocaleString('vi-VN', {
                                 style: 'currency',

@@ -20,7 +20,7 @@ Các API quản lý yêu cầu Bearer token của ORGANIZER sở hữu sự ki�
 
 - `POST /api/events/:id/check-in` nhận `{ "code": "<UUID trên vé>" }`. Thao tác này xác nhận vào cửa ngay. API khóa vé, kiểm tra sự kiện đã công bố và đơn đã xác nhận rồi chuyển `valid` sang `used` trong một transaction. Các kết quả gồm `accepted`, `already_used`, `wrong_event`, `unconfirmed` và `invalid`. Chỉ `accepted` cho phép vào cửa.
 - `GET /api/events/:id/operations?status=confirmed&page=1` trả `ticketTypes`, `orders` và `hasNext`. Mỗi trang tối đa 20 đơn, mới nhất trước. Bỏ `status` để xem mọi đơn hoặc lọc theo `held`, `confirmed`, `expired`, `cancelled`. Thống kê theo hạng luôn tính trên toàn sự kiện. Danh sách không chứa mã vé hay thông tin liên hệ của khách.
-- `GET /api/events/:id/orders.csv` dùng cùng bộ lọc trạng thái, xuất toàn bộ trang của sự kiện. Mỗi đơn có mã, thời điểm tạo theo UTC, trạng thái, số vé đặt, số vé đã soát, trị giá gốc và loại tiền. Khi tính doanh số giả lập chỉ cộng các đơn `confirmed`.
+- `GET /api/events/:id/orders.csv` dùng cùng bộ lọc trạng thái, xuất mọi đơn khớp bộ lọc. API dùng con trỏ PostgreSQL đọc từng lô 500 đơn từ một ảnh chụp dữ liệu nhất quán và giải phóng kết nối nếu khách ngắt tải. Mỗi đơn có mã, thời điểm tạo theo UTC, trạng thái, số vé đặt, số vé đã soát, trị giá gốc và loại tiền. Khi tính doanh số giả lập chỉ cộng các đơn `confirmed`.
 
 ## Tìm kiếm và giữ chỗ
 

@@ -1,5 +1,12 @@
 ﻿# Tiến độ EventHub
 
+## Bàn giao ngày 17/12/2026
+
+- Nhánh `main` có tìm kiếm và trả vé đang giữ (`71f2ed1`), thông báo và hủy sự kiện (`91222ba`), CI (`b418fbd`). [Lần chạy GitHub Actions đầu](https://github.com/vuongvii2005/High-Concurrency-Event-Ticket-Booking-System/actions/runs/49875049153) đã qua cả backend, frontend và mobile.
+- API xuất CSV theo lô 500 đơn, cùng truy vấn với bảng quản lý. Đã kiểm tra qua HTTP với 50.000 đơn trên PostgreSQL 19 cục bộ, đối chiếu đủ mã duy nhất và giá trị từng dòng. Ngắt ba lượt tải giữa chừng không để lại giao dịch mở. Chrome đã tải CSV theo bộ lọc và xác minh số vé soát. Backend và frontend build, lint, TypeScript và 16 e2e qua. Graphify đã cập nhật 707 nút và 1.179 liên kết.
+- Để tiếp tục, kiểm tra thay đổi cục bộ có sẵn về lint, định dạng và cấu hình Codex trước khi commit riêng. Trên môi trường đích cần chạy `npm run db:migrate` trong `backend/` rồi `node dist/database/verify.js`. Chưa áp dụng lên cơ sở dữ liệu người dùng.
+- Ưu tiên lần thử tiếp theo là quét QR giữa hai thiết bị thật qua HTTPS, kiểm tra mạng yếu và thử hai backend cùng dùng một PostgreSQL. Ghi nhận thời gian soát tại cửa. Thanh toán vẫn hoàn toàn giả lập.
+
 ## 17/12/2026 · Khám phá sự kiện và điều khiển bán vé
 
 - Tìm theo tên hoặc địa điểm không cần dấu tiếng Việt, lọc thời gian và tình trạng còn vé, phân trang theo giờ bắt đầu và ID. Ứng dụng hiển thị giá còn bán và tổng tiền trước khi giữ vé.
@@ -11,7 +18,7 @@
 - Chủ sự kiện hoặc ADMIN có thể đăng thông báo, cập nhật mô tả và hủy sự kiện chưa bắt đầu nếu chưa có khách vào cửa. Lưu lý do và tác giả trong bảng thứ tám `event_updates`. Chỉ hoàn thanh toán giả lập. Chi tiết API và điều kiện hủy trong [kiến trúc](ARCHITECTURE.md).
 - Đã chạy migration `EventUpdates1797465602000` trên PostgreSQL 19 riêng có dữ liệu, 10 kiểm tra toàn vẹn, backend build, 1 unit test, 16 e2e và lint. Đã thử hủy đồng thời với quét QR và 10 lượt thanh toán. Thử tải 1.000 yêu cầu mua 100 vé cho kết quả 100 giữ thành công và 900 từ chối.
 - Frontend build và lint, Expo lint, TypeScript, export Android/iOS/web đều qua. Chrome chạy hai kịch bản với dữ liệu thật từ API thử. Đã thử hủy sai tên, thông báo, lý do hủy, hoàn giả lập, ẩn vé, CSV, đếm ngược, quét QR qua luồng video mô phỏng và báo quét trùng. Đã xem bố cục 390, 768, 1.440 px. Graphify đã cập nhật 693 nút và 1.166 liên kết.
-- Tiếp theo cần thử camera thật trên HTTPS, kiểm tra ngoại tuyến và mạng chậm, kiểm tra mức dùng bộ nhớ với CSV rất lớn. Hiện CSV được tạo trọn trong bộ nhớ. Thông báo hiển thị trong ứng dụng, chưa có email hay push. Chưa chạy migration trên môi trường sử dụng thực tế.
+- Thông báo hiển thị trong ứng dụng, chưa có email hay thông báo đẩy. Soát vé yêu cầu kết nối máy chủ.
 
 ## 17/12/2026 · Soát vé trực tuyến
 

@@ -188,10 +188,22 @@ describe.runIf(process.env.DB_NAME?.endsWith('_test'))('Ticket lifecycle (Postgr
     await csv(customer).expect(403);
     await csv(other).expect(403);
     await csv(owner, '?status=wrong').expect(400);
+    await db.query(
+      `WITH historical AS (
+        INSERT INTO bookings (event_id,buyer_id,idempotency_key,request_hash,status,expires_at,total_amount)
+        SELECT $1,$2,gen_random_uuid(),repeat('a',64),'expired',now(),100 FROM generate_series(1,1001)
+        RETURNING id,event_id
+       )
+       INSERT INTO booking_items (booking_id,event_id,ticket_type_id,quantity,unit_price,ticket_type_name)
+       SELECT h.id,h.event_id,t.id,1,t.price,t.name FROM historical h JOIN ticket_types t ON t.event_id=h.event_id`,
+      [event.id, paid.buyer_id],
+    );
     const all = await csv(admin)
       .expect(200)
       .expect('Content-Type', /text\/csv/);
-    expect(all.text.trim().split('\r\n')).toHaveLength(23);
+    const lines = all.text.trim().split('\r\n');
+    expect(lines).toHaveLength(1024);
+    expect(new Set(lines.slice(1).map(line => line.split(',')[0])).size).toBe(1023);
     const confirmed = await csv(owner, '?status=confirmed').expect(200);
     expect(confirmed.text.trim().split('\r\n')).toEqual([
       'order_id,created_at_utc,status,quantity,checked_in,total_amount,currency',
@@ -343,6 +355,7 @@ describe.runIf(process.env.DB_NAME?.endsWith('_test'))('Ticket lifecycle (Postgr
       {
         id: order.id,
         quantity: 1,
+        checked_in: 1,
         total_amount: '100.00',
         currency: 'VND',
         status: 'confirmed',

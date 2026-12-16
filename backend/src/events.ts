@@ -3,6 +3,7 @@ import { DataSource, type EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { AuthGuard, stringField, uuid } from './auth.js';
 import type { Actor, AuthRequest } from './auth.js';
+import { orderCsv, orderFilter, orderQuery } from './order-report.js';
 
 function fields(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadRequestException('Invalid body');
@@ -244,19 +245,6 @@ export class EventsService {
     });
   }
 
-  private orders(manager: EntityManager, id: string, status?: string, limit?: number, offset = 0) {
-    if (status !== undefined && !['held', 'confirmed', 'expired', 'cancelled'].includes(status)) {
-      throw new BadRequestException('Invalid booking status');
-    }
-    return manager.query(
-      `SELECT b.id, b.status, b.total_amount, b.currency, b.created_at,
-              (SELECT sum(i.quantity)::int FROM booking_items i WHERE i.booking_id = b.id) AS quantity
-       FROM bookings b WHERE b.event_id = $1 AND ($2::text IS NULL OR b.status = $2)
-       ORDER BY b.created_at DESC, b.id DESC LIMIT $3 OFFSET $4`,
-      [id, status ?? null, limit ?? null, offset],
-    );
-  }
-
   async operations(actor: Actor, id: string, status?: string, page = '1') {
     if (typeof page !== 'string' || !/^[1-9]\d{0,6}$/.test(page)) throw new BadRequestException('Invalid page');
     const pageSize = 20;
@@ -269,7 +257,9 @@ export class EventsService {
                  WHERE i.ticket_type_id = tt.id AND t.status = 'used') AS used_count
          FROM ticket_types tt WHERE tt.event_id = $1 ORDER BY tt.price, tt.name`, [id],
       );
-      const orders = await this.orders(manager, id, status, pageSize + 1, (Number(page) - 1) * pageSize);
+      const orders = await manager.query(orderQuery + ' LIMIT $3 OFFSET $4', [
+        ...orderFilter(id, status), pageSize + 1, (Number(page) - 1) * pageSize,
+      ]);
       return {
         status: event.status, description: event.description, updates: await this.updates(manager, id),
         sales_paused: event.sales_paused, ticketTypes, orders: orders.slice(0, pageSize), hasNext: orders.length > pageSize,
@@ -278,23 +268,8 @@ export class EventsService {
   }
 
   async exportOrders(actor: Actor, id: string, status?: string) {
-    return this.db.transaction('REPEATABLE READ', async (manager) => {
-      await this.owned(actor, id, manager);
-      const orders = await this.orders(manager, id, status);
-      const counts: { booking_id: string; used: number }[] = await manager.query(
-        `SELECT i.booking_id, count(*)::int AS used
-         FROM booking_items i JOIN tickets t ON t.booking_item_id=i.id
-         WHERE i.event_id=$1 AND t.status='used' GROUP BY i.booking_id`, [id],
-      );
-      const used = new Map(counts.map(row => [row.booking_id, row.used]));
-      const lines = ['order_id,created_at_utc,status,quantity,checked_in,total_amount,currency'];
-      for (const order of orders) {
-        const currency = /^[A-Z]{3}$/.test(order.currency) ? order.currency : '';
-        lines.push([order.id, order.created_at.toISOString(), order.status, order.quantity,
-          used.get(order.id) ?? 0, order.total_amount, currency].join(','));
-      }
-      return lines.join('\r\n') + '\r\n';
-    });
+    await this.owned(actor, id, this.db.manager);
+    return orderCsv(this.db, id, status);
   }
 
   private async owned(actor: Actor, id: string, manager: EntityManager, lock: 'FOR SHARE' | 'FOR UPDATE' | '' = ''):
@@ -316,8 +291,6 @@ export class EventsController {
   @Get() list(@Query() query: Record<string, unknown>) { return this.events.list(query); }
   @Get('mine') @UseGuards(AuthGuard) mine(@Req() request: AuthRequest) { return this.events.mine(request.actor); }
   @Get(':id/orders.csv') @UseGuards(AuthGuard)
-  @Header('Content-Type', 'text/csv; charset=utf-8')
-  @Header('Content-Disposition', 'attachment; filename="orders.csv"')
   @Header('Cache-Control', 'private, no-store')
   exportOrders(@Req() request: AuthRequest, @Param('id') id: string, @Query('status') status?: string) {
     return this.events.exportOrders(request.actor, id, status);
