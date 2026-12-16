@@ -89,4 +89,5 @@ export class Ticket {
   @Column({ type: 'varchar', length: 16, default: 'valid' }) status!: 'valid' | 'used' | 'void';
   @Column({ type: 'timestamptz', default: () => 'now()' }) issued_at!: Date;
   @Column({ type: 'timestamptz', nullable: true }) used_at!: Date | null;
+  @Column({ type: 'uuid', nullable: true }) used_by!: string | null;
 }

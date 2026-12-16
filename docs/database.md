@@ -14,6 +14,7 @@ erDiagram
   ticket_types ||--o{ booking_items : selected
   bookings ||--o{ payments : attempts
   booking_items ||--o{ tickets : issues
+  users |o--o{ tickets : checks_in
 ```
 
 ## Cấu trúc
@@ -28,7 +29,7 @@ Mọi khóa chính dùng UUID. Thời gian dùng `timestamptz`, số tiền dùn
 | `bookings` | `event_id`, `buyer_id`, `idempotency_key uuid`, `request_hash char(64)`, `status`, `expires_at`, `total_amount`, `currency`, timestamps | Unique `(buyer_id, idempotency_key)`; trạng thái `held/confirmed/expired/cancelled`; index lịch sử người mua và partial index lượt giữ vé hết hạn. API sẽ so `request_hash` khi một key được gửi lại. |
 | `booking_items` | `booking_id`, `event_id`, `ticket_type_id`, `quantity`, `unit_price`, `ticket_type_name` | Unique `(booking_id, ticket_type_id)`; số lượng dương; lưu giá/tên tại thời điểm đặt. Hai FK ghép với `event_id` đảm bảo hạng vé thuộc cùng sự kiện với đơn. |
 | `payments` | `booking_id`, `provider`, `provider_reference NULL`, `amount`, `status`, `paid_at NULL` | Trạng thái `pending/succeeded/failed/refunded`; reference duy nhất theo provider; partial unique index cho phép tối đa một khoản ở trạng thái `succeeded` hoặc `refunded` trên mỗi đơn. Thanh toán ngoài hệ thống lặp hoặc đến muộn cần được đối soát/hoàn tiền trong API sau này. |
-| `tickets` | `booking_item_id`, `sequence_no`, `code uuid`, `status`, `issued_at`, `used_at NULL` | Code và `(booking_item_id, sequence_no)` duy nhất để tránh phát hành trùng; trạng thái `valid/used/void`. |
+| `tickets` | `booking_item_id`, `sequence_no`, `code uuid`, `status`, `issued_at`, `used_at NULL`, `used_by uuid NULL` | Code và `(booking_item_id, sequence_no)` duy nhất để tránh phát hành trùng; trạng thái `valid/used/void`. |
 
 Database bảo vệ các ràng buộc trên từng dòng và giữa các bảng. Tổng tiền đơn so với các dòng vé, cũng như số dòng vé phát hành so với `quantity`, phải được kiểm soát trong transaction của API; `CHECK` thông thường không tham chiếu được dữ liệu của bảng khác.
 
@@ -43,6 +44,8 @@ Trong một transaction, sắp xếp ID hạng vé theo cùng thứ tự và gi�
 Backend kết nối bằng `eventhub_app`, tài khoản không phải superuser, có quyền `CONNECT`, `USAGE`, `SELECT/INSERT/UPDATE` trên các bảng nghiệp vụ, nhưng không được tạo bảng hoặc ghi bảng nội bộ `migrations`. Migration dùng `eventhub_migrator` riêng, cũng không phải superuser, có quyền tạo đối tượng trong schema. Lệnh `db:migrate` thu hồi quyền trên bảng `migrations` sau khi chạy. Backend runtime chỉ đọc `.env`; CLI migration đọc thêm `.env.migration`. Hai tệp chứa mật khẩu được Git bỏ qua.
 
 Lần thiết lập đầu, tạo `backend/.pgpass-admin` với một dòng `localhost:5432:*:postgres:<mật khẩu>` rồi chạy `backend/setup-postgres.ps1` trong PowerShell. Script tạo database/role còn thiếu, sinh mật khẩu ngẫu nhiên vào các tệp env cục bộ và cấp quyền. Script không đặt lại mật khẩu của role đã tồn tại và không xóa dữ liệu. Xóa `.pgpass-admin` sau khi thiết lập xong. Nếu role đã tồn tại nhưng thiếu env tương ứng, cần cung cấp mật khẩu hiện có của role đó trước khi chạy tiếp.
+
+[Migration soát vé](../backend/src/database/migrations/1797465600000-TicketCheckIn.ts) giữ nguyên dữ liệu cũ, thêm khóa ngoại `tickets.used_by` đến người soát và chỉ mục phân trang đơn theo sự kiện. Sự kiện của vé được xác định qua `booking_items.event_id`. Một vé đã soát vẫn tính trong số vé đã bán. Migration từ chối rollback khi đã ghi người soát để bảo toàn lịch sử.
 
 ## Migration, seed và kiểm tra
 

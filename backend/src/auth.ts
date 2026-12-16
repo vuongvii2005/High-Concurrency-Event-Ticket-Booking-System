@@ -8,6 +8,7 @@ import { promisify } from 'node:util';
 const scrypt = promisify(scryptCallback);
 export type Actor = { id: string; role: 'CUSTOMER' | 'ORGANIZER' | 'ADMIN'; email: string };
 export type AuthRequest = Request & { actor: Actor };
+export const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new BadRequestException('Invalid request body');

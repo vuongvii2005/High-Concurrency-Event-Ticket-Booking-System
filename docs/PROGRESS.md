@@ -1,5 +1,13 @@
 ﻿# Tiến độ EventHub
 
+## 17/12/2026 · Soát vé trực tuyến
+
+- Web cho phép chủ sự kiện và ADMIN quét QR hoặc nhập mã, xem số vé theo hạng và lọc đơn theo trạng thái. PostgreSQL ghi người soát và thời điểm dùng vé. Mobile hiển thị đếm ngược theo giờ máy chủ, QR từng vé sau thanh toán giả lập và trạng thái đã dùng.
+- Migration đã chạy trên PostgreSQL 19 riêng có dữ liệu mẫu. Cả 9 kiểm tra toàn vẹn, 1 unit test và 6 e2e đều qua. Bao gồm quét đồng thời, sai sự kiện, sai quyền, thanh toán lặp, đơn nhiều hạng, hoàn vé khi hết hạn và kiểm tra khởi động lại.
+- Trên bản sao sạch, `npm ci`, lint, build backend và frontend, kiểm tra TypeScript và Expo export cho Android, iOS, web đều qua. Chrome chạy thành công từ tạo sự kiện đến soát vé qua camera mô phỏng, từ chối lượt quét thứ hai, ẩn QR đã dùng và khóa thanh toán khi hết hạn. Đã kiểm tra ở 390, 768 và 1.440 px.
+- Hai lần thử tải trên bản build sạch, mỗi lần 1.000 yêu cầu cho 100 vé, cho đúng 100 lượt giữ và 900 phản hồi 409. Sau khi cho 200 đơn quá hạn và khởi tạo lại dịch vụ, hai lô đã trả đủ vé. Chạy lại không thay đổi tồn kho.
+- Graphify đã cập nhật 626 nút và 1.026 liên kết.
+
 ## Đã làm
 
 - PostgreSQL `eventhub` với bảy bảng, migration TypeORM và seed có thể chạy lại; backend dùng role `eventhub_app` không phải superuser.
@@ -21,5 +29,5 @@
 ## Giới hạn hiện tại
 
 - Chưa có Redis, BullMQ, Docker, thông báo, cổng thanh toán thật hoặc toàn bộ API quản trị.
-- Tác vụ hết hạn dùng bộ hẹn giờ trong tiến trình backend; nếu backend dừng thì đơn được xử lý sau khi khởi động lại. Chỉ phù hợp giai đoạn phát triển một tiến trình.
-- Chưa commit hoặc push.
+- Tác vụ hết hạn chạy trong backend. Nếu mọi tiến trình đều dừng, hệ thống xử lý đơn quá hạn khi khởi động lại. Đã thử nhiều lượt xử lý song song trên cùng PostgreSQL, chưa thử trên nhiều máy.
+- Cần chạy migration trên môi trường đích, kiểm tra camera thật với HTTPS và chạy thử tại cửa trên Android/iOS. Chưa hỗ trợ soát vé ngoại tuyến.

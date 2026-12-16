@@ -1,20 +1,229 @@
-import { useEffect, useState } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { api, type Booking } from '../../api';
+import QRCode from 'react-native-qrcode-svg';
+import { api, bookingLabels, type Booking } from '../../api';
 import { useSession } from '../../session';
 import { colors } from '../../theme';
 
 export default function BookingScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { token } = useSession();
+  if (!token)
+    return (
+      <View style={styles.page}>
+        <Text>Vui lòng đăng nhập.</Text>
+        <Pressable onPress={() => router.push('/account')}>
+          <Text style={styles.link}>Đăng nhập</Text>
+        </Pressable>
+      </View>
+    );
+  return <BookingDetail key={id} id={id} token={token} />;
+}
+
+function BookingDetail({ id, token }: { id: string; token: string }) {
+  const path = '/bookings/' + id;
   const [booking, setBooking] = useState<Booking | null>(null);
+  const [remaining, setRemaining] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  useEffect(() => { if (id && token) api<Booking>(`/bookings/${id}`, 'GET', undefined, token).then(setBooking).catch((cause: Error) => setError(cause.message)); }, [id, token]);
-  async function pay() { if (!token) return; setBusy(true); setError(''); try { setBooking(await api<Booking>(`/bookings/${id}/pay-simulated`, 'POST', undefined, token)); } catch (cause) { setError((cause as Error).message); } finally { setBusy(false); } }
-  if (!token) return <View style={styles.page}><Text>Vui lòng đăng nhập.</Text><Pressable onPress={() => router.push('/account')}><Text style={styles.link}>Đăng nhập</Text></Pressable></View>;
-  if (!booking) return <View style={styles.page}>{error ? <Text style={styles.error}>{error}</Text> : <ActivityIndicator color={colors.accent} />}</View>;
-  return <ScrollView contentContainerStyle={styles.page}><Text style={styles.kicker}>ĐƠN ĐẶT VÉ</Text><Text style={styles.title}>#{booking.id.slice(0, 8)}</Text><Text style={styles.state}>{booking.status === 'confirmed' ? 'Đã xác nhận' : booking.status === 'held' ? 'Đang giữ vé' : 'Đã hết hạn'}</Text>{booking.items.map((item) => <View key={item.ticket_type_name} style={styles.row}><Text style={styles.label}>{item.ticket_type_name} × {item.quantity}</Text><Text>{Number(item.unit_price).toLocaleString('vi-VN')} ₫/vé</Text></View>)}<View style={styles.total}><Text>Tổng tiền</Text><Text style={styles.amount}>{Number(booking.total_amount).toLocaleString('vi-VN')} ₫</Text></View>{booking.status === 'held' ? <><Text style={styles.note}>Giữ đến {new Date(booking.expires_at).toLocaleTimeString('vi-VN')}. Thanh toán bên dưới là giả lập, không thu tiền thật.</Text><Pressable style={styles.button} disabled={busy} onPress={() => void pay()}><Text style={styles.buttonText}>{busy ? 'Đang xử lý…' : 'Xác nhận thanh toán giả lập'}</Text></Pressable></> : null}{booking.tickets.map((ticket) => <View key={ticket.code} style={styles.ticket}><Text style={styles.label}>Mã vé</Text><Text selectable style={styles.code}>{ticket.code}</Text></View>)}{error ? <Text style={styles.error}>{error}</Text> : null}</ScrollView>;
+  const latest = useRef(0);
+
+  const load = useCallback(
+    async (afterPaymentError = false) => {
+      const request = ++latest.current;
+      try {
+        const data = await api<Booking>(path, 'GET', undefined, token);
+        if (request !== latest.current) return;
+        if (!afterPaymentError || data.status !== 'held' || !secondsLeft(data)) setError('');
+        setRemaining(secondsLeft(data));
+        setBooking(data);
+      } catch (cause) {
+        if (request === latest.current) setError((cause as Error).message);
+      }
+    },
+    [path, token],
+  );
+
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+      return () => {
+        latest.current++;
+      };
+    }, [load]),
+  );
+
+  useEffect(() => {
+    if (booking?.status !== 'held' || !secondsLeft(booking)) return;
+    const end = Date.now() + Date.parse(booking.expires_at) - Date.parse(booking.server_time);
+    const timer = setInterval(() => {
+      const seconds = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+      setRemaining(seconds);
+      if (!seconds) {
+        clearInterval(timer);
+        void load();
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [booking, load]);
+
+  async function pay() {
+    if (busy || remaining <= 0) return;
+    latest.current++;
+    setBusy(true);
+    setError('');
+    try {
+      const paid = await api<Booking>(path + '/pay-simulated', 'POST', undefined, token);
+      latest.current++;
+      setBooking(paid);
+    } catch (cause) {
+      setError((cause as Error).message);
+      await load(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const refresh = (
+    <Pressable accessibilityRole="button" disabled={busy} onPress={() => void load()}>
+      <Text style={styles.link}>Cập nhật đơn</Text>
+    </Pressable>
+  );
+  if (!booking)
+    return (
+      <View style={styles.page}>
+        {error ? (
+          <>
+            <Text style={styles.error}>{error}</Text>
+            {refresh}
+          </>
+        ) : (
+          <ActivityIndicator color={colors.accent} />
+        )}
+      </View>
+    );
+
+  const status = booking.status === 'held' && !remaining && !busy ? 'expired' : booking.status;
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return (
+    <ScrollView contentContainerStyle={styles.page}>
+      <Text style={styles.kicker}>Đơn #{booking.id.slice(0, 8)}</Text>
+      <Text style={styles.title}>{booking.title}</Text>
+      <Text style={styles.meta}>
+        {booking.venue_name} · {new Date(booking.starts_at).toLocaleString('vi-VN')}
+      </Text>
+      <Text accessibilityLiveRegion="polite" style={styles.state}>
+        {bookingLabels[status]}
+      </Text>
+      {booking.items.map((item) => (
+        <View key={item.ticket_type_name} style={styles.row}>
+          <Text style={styles.label}>
+            {item.ticket_type_name} × {item.quantity}
+          </Text>
+          <Text>{Number(item.unit_price).toLocaleString('vi-VN')} ₫/vé</Text>
+        </View>
+      ))}
+      <View style={styles.total}>
+        <Text>Tổng tiền</Text>
+        <Text style={styles.amount}>{Number(booking.total_amount).toLocaleString('vi-VN')} ₫</Text>
+      </View>
+      {status === 'held' && (
+        <>
+          <View style={styles.hold}>
+            <Text style={styles.label}>Thời gian giữ vé còn lại</Text>
+            <Text style={styles.timer}>
+              {pad(Math.floor(remaining / 60))}:{pad(remaining % 60)}
+            </Text>
+          </View>
+          <Text style={styles.note}>Thanh toán giả lập — không thu tiền thật.</Text>
+          <Pressable
+            accessibilityRole="button"
+            style={styles.button}
+            disabled={busy || !remaining}
+            onPress={() => void pay()}
+          >
+            <Text style={styles.buttonText}>{busy ? 'Đang xử lý…' : 'Xác nhận thanh toán giả lập'}</Text>
+          </Pressable>
+        </>
+      )}
+      {status === 'expired' && (
+        <Text style={styles.note}>Đã hết thời gian giữ vé. Vui lòng đặt lại nếu sự kiện còn vé.</Text>
+      )}
+      {status === 'confirmed' && (
+        <Text style={styles.note}>Đã thanh toán giả lập. Mỗi mã QR chỉ dùng một lần tại cửa.</Text>
+      )}
+      {booking.tickets.map((ticket) => (
+        <View key={ticket.code} style={styles.ticket}>
+          <Text style={styles.ticketName}>{ticket.ticket_type_name}</Text>
+          {ticket.status === 'valid' ? (
+            <>
+              <View style={styles.qr}>
+                <QRCode value={ticket.code} size={174} quietZone={16} />
+              </View>
+              <Text selectable style={styles.code}>
+                {ticket.code}
+              </Text>
+            </>
+          ) : (
+            <Text style={styles.meta}>
+              {ticket.status === 'used' ? 'Đã sử dụng' : 'Vé đã hủy'}
+              {ticket.used_at ? ' · ' + new Date(ticket.used_at).toLocaleString('vi-VN') : ''}
+            </Text>
+          )}
+        </View>
+      ))}
+      {error ? <Text style={styles.error}>{error}</Text> : null}
+      {refresh}
+    </ScrollView>
+  );
 }
-const styles = StyleSheet.create({ page: { flexGrow: 1, padding: 20, backgroundColor: colors.background }, kicker: { color: colors.accent, fontSize: 11, fontWeight: '700', letterSpacing: 1 }, title: { color: colors.ink, fontSize: 28, fontWeight: '700', marginTop: 8 }, state: { color: colors.accent, fontWeight: '700', marginTop: 8, marginBottom: 24 }, row: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 13, borderBottomWidth: 1, borderBottomColor: colors.line }, label: { color: colors.muted }, total: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 20 }, amount: { color: colors.ink, fontWeight: '700', fontSize: 18 }, note: { color: colors.muted, fontSize: 12, lineHeight: 18 }, button: { backgroundColor: colors.accent, borderRadius: 8, padding: 16, alignItems: 'center', marginTop: 18 }, buttonText: { color: '#fff', fontWeight: '700' }, ticket: { marginTop: 16, padding: 16, borderWidth: 1, borderColor: colors.line, borderRadius: 8, backgroundColor: colors.surface }, code: { color: colors.ink, fontFamily: 'monospace', marginTop: 6 }, error: { color: '#a61b35', marginTop: 14 }, link: { color: colors.accent, marginTop: 12 } });
+
+function secondsLeft(booking: Booking) {
+  return Math.max(0, Math.ceil((Date.parse(booking.expires_at) - Date.parse(booking.server_time)) / 1000));
+}
+
+const styles = StyleSheet.create({
+  meta: { color: colors.muted, marginTop: 8, lineHeight: 20 },
+  hold: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    padding: 14,
+    backgroundColor: colors.pale,
+    marginBottom: 12,
+    borderRadius: 8,
+  },
+  timer: { fontVariant: ['tabular-nums'], fontSize: 22, fontWeight: '700', color: colors.accent },
+  qr: { alignItems: 'center', paddingVertical: 10 },
+  ticketName: { color: colors.ink, fontWeight: '700', textAlign: 'center', fontSize: 18 },
+  page: { flexGrow: 1, padding: 20, backgroundColor: colors.background },
+  kicker: { color: colors.accent, fontSize: 11, fontWeight: '700', letterSpacing: 1 },
+  title: { color: colors.ink, fontSize: 28, fontWeight: '700', marginTop: 8 },
+  state: { color: colors.accent, fontWeight: '700', marginTop: 8, marginBottom: 24 },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 13,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+  },
+  label: { color: colors.muted, flexShrink: 1 },
+  total: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 20 },
+  amount: { color: colors.ink, fontWeight: '700', fontSize: 18 },
+  note: { color: colors.muted, fontSize: 12, lineHeight: 18 },
+  button: { backgroundColor: colors.accent, borderRadius: 8, padding: 16, alignItems: 'center', marginTop: 18 },
+  buttonText: { color: '#fff', fontWeight: '700' },
+  ticket: {
+    marginTop: 16,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: colors.line,
+    borderRadius: 8,
+    backgroundColor: colors.surface,
+  },
+  code: { color: colors.ink, fontFamily: 'monospace', fontSize: 13, textAlign: 'center' },
+  error: { color: '#a61b35', marginTop: 14 },
+  link: { color: colors.accent, marginTop: 12 },
+});

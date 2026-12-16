@@ -1,32 +1,50 @@
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, Param, Post, Req, UseGuards } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { DataSource, type EntityManager } from 'typeorm';
 import { createHash, randomUUID } from 'node:crypto';
-import { AuthGuard } from './auth.js';
+import { AuthGuard, uuid } from './auth.js';
 import type { Actor, AuthRequest } from './auth.js';
 
 type ItemInput = { ticketTypeId: string; quantity: number };
-const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 @Injectable()
 export class BookingsService implements OnModuleInit, OnModuleDestroy {
-  private timer?: ReturnType<typeof setInterval>;
+  private timer?: ReturnType<typeof setTimeout>;
+  private stopped = false;
   constructor(private readonly db: DataSource) {}
-  onModuleInit() {
-    this.timer = setInterval(() => void this.expire().catch((error: unknown) => console.error('Booking expiry failed', error)), 30_000);
+  async onModuleInit() {
+    await this.sweep();
   }
-  onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
+  onModuleDestroy() {
+    this.stopped = true;
+    clearTimeout(this.timer);
+  }
+  private async sweep() {
+    let delay = 30_000;
+    try {
+      if (await this.expire() === 100) delay = 0;
+    } catch {
+      console.error('Booking expiry failed. Retrying in 30 seconds.');
+    }
+    if (!this.stopped) this.timer = setTimeout(() => void this.sweep(), delay);
+  }
 
   async list(actor: Actor) {
-    return this.db.query('SELECT id,event_id,status,total_amount,currency,expires_at,created_at FROM bookings WHERE buyer_id=$1 ORDER BY created_at DESC LIMIT 100', [actor.id]);
+    return this.db.query(`SELECT b.id,b.event_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,e.title
+      FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.buyer_id=$1 ORDER BY b.created_at DESC LIMIT 100`, [actor.id]);
   }
   async get(actor: Actor, id: string) {
     if (!uuid.test(id)) throw new BadRequestException('Invalid booking ID');
-    const rows = await this.db.query('SELECT id,event_id,buyer_id,status,total_amount,currency,expires_at,created_at FROM bookings WHERE id=$1', [id]);
+    const rows = await this.db.query(`SELECT b.id,b.event_id,b.buyer_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,
+      e.title,e.venue_name,e.starts_at,clock_timestamp() AS server_time
+      FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.id=$1`, [id]);
     const booking = rows[0];
     if (!booking) throw new NotFoundException('Booking not found');
     if (booking.buyer_id !== actor.id && actor.role !== 'ADMIN') throw new ForbiddenException();
     const items = await this.db.query('SELECT ticket_type_id,ticket_type_name,quantity,unit_price FROM booking_items WHERE booking_id=$1', [id]);
-    const tickets = await this.db.query('SELECT t.id,t.code,t.status FROM tickets t JOIN booking_items i ON i.id=t.booking_item_id WHERE i.booking_id=$1 ORDER BY t.id', [id]);
+    const tickets = booking.status === 'confirmed' ? await this.db.query(
+      `SELECT t.id,t.code,t.status,t.used_at,i.ticket_type_name FROM tickets t
+       JOIN booking_items i ON i.id=t.booking_item_id WHERE i.booking_id=$1 ORDER BY i.ticket_type_name,t.sequence_no`, [id],
+    ) : [];
     return { ...booking, items, tickets };
   }
   async reserve(actor: Actor, input: unknown) {
@@ -41,7 +59,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       if (!entry || typeof entry !== 'object') throw new BadRequestException('Invalid item');
       const value = entry as Record<string, unknown>;
       if (typeof value.ticketTypeId !== 'string' || !uuid.test(value.ticketTypeId) || !Number.isInteger(value.quantity) || (value.quantity as number) < 1 || (value.quantity as number) > 10) throw new BadRequestException('Invalid ticket class or quantity');
-      return { ticketTypeId: value.ticketTypeId, quantity: value.quantity as number };
+      return { ticketTypeId: value.ticketTypeId.toLowerCase(), quantity: value.quantity as number };
     }).sort((a, b) => a.ticketTypeId.localeCompare(b.ticketTypeId));
     if (new Set(items.map((item) => item.ticketTypeId)).size !== items.length) throw new BadRequestException('Duplicate ticket class');
     const hash = createHash('sha256').update(JSON.stringify({ eventId, items })).digest('hex');
@@ -87,7 +105,8 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       });
       return this.get(actor, id);
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') {
+      // Another request with this key may have acquired the final seat while we waited.
+      if (error instanceof ConflictException || (error as { code?: string }).code === '23505') {
         const previous = await existing();
         if (previous) return previous;
       }
@@ -95,14 +114,20 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     }
   }
   async pay(actor: Actor, id: string) {
+    if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
     if (!uuid.test(id)) throw new BadRequestException('Invalid booking ID');
-    await this.db.transaction(async (manager) => {
+    const confirmed = await this.db.transaction(async (manager) => {
       const rows = await manager.query('SELECT * FROM bookings WHERE id=$1 FOR UPDATE', [id]);
       const booking = rows[0];
       if (!booking) throw new NotFoundException('Booking not found');
       if (booking.buyer_id !== actor.id) throw new ForbiddenException();
-      if (booking.status === 'confirmed') return;
-      if (booking.status !== 'held' || new Date(booking.expires_at) <= new Date()) throw new ConflictException('Booking expired or cancelled');
+      if (booking.status === 'confirmed') return true;
+      if (booking.status !== 'held') return false;
+      const [clock] = await manager.query('SELECT clock_timestamp() >= expires_at AS expired FROM bookings WHERE id=$1', [id]);
+      if (clock.expired) {
+        await this.release(manager, [id]);
+        return false;
+      }
       const items = await manager.query('SELECT * FROM booking_items WHERE booking_id=$1 ORDER BY ticket_type_id', [id]);
       for (const item of items) {
         await manager.query('UPDATE ticket_types SET held_count=held_count-$2,sold_count=sold_count+$2,updated_at=now() WHERE id=$1', [item.ticket_type_id, item.quantity]);
@@ -111,19 +136,30 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       for (const item of items) for (let sequence = 1; sequence <= item.quantity; sequence++) {
         await manager.query('INSERT INTO tickets(booking_item_id,sequence_no,code) VALUES ($1,$2,$3)', [item.id, sequence, randomUUID()]);
       }
-      await manager.query("UPDATE bookings SET status='confirmed',confirmed_at=now(),updated_at=now() WHERE id=$1", [id]);
+      await manager.query("UPDATE bookings SET status='confirmed',confirmed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1", [id]);
+      return true;
     });
+    if (!confirmed) throw new ConflictException('Booking expired or cancelled');
     return this.get(actor, id);
   }
   async expire() {
-    await this.db.transaction(async (manager) => {
-      const due = await manager.query("SELECT id FROM bookings WHERE status='held' AND expires_at<=now() ORDER BY expires_at FOR UPDATE SKIP LOCKED LIMIT 100");
-      for (const booking of due) {
-        const items = await manager.query('SELECT ticket_type_id,quantity FROM booking_items WHERE booking_id=$1 ORDER BY ticket_type_id', [booking.id]);
-        for (const item of items) await manager.query('UPDATE ticket_types SET held_count=held_count-$2,updated_at=now() WHERE id=$1', [item.ticket_type_id, item.quantity]);
-        await manager.query("UPDATE bookings SET status='expired',updated_at=now() WHERE id=$1", [booking.id]);
-      }
+    return this.db.transaction(async (manager) => {
+      const due: { id: string }[] = await manager.query("SELECT id FROM bookings WHERE status='held' AND expires_at<=now() ORDER BY expires_at FOR UPDATE SKIP LOCKED LIMIT 100");
+      if (due.length) await this.release(manager, due.map((booking) => booking.id));
+      return due.length;
     });
+  }
+
+  // Callers hold the booking locks. Lock inventory in the same order as reserve and pay across the entire batch.
+  private async release(manager: EntityManager, ids: string[]) {
+    const items = await manager.query(
+      `SELECT ticket_type_id, sum(quantity) AS quantity FROM booking_items
+       WHERE booking_id = ANY($1::uuid[]) GROUP BY ticket_type_id ORDER BY ticket_type_id`, [ids],
+    );
+    for (const item of items) {
+      await manager.query('UPDATE ticket_types SET held_count=held_count-$2,updated_at=now() WHERE id=$1', [item.ticket_type_id, item.quantity]);
+    }
+    await manager.query("UPDATE bookings SET status='expired',updated_at=now() WHERE id=ANY($1::uuid[])", [ids]);
   }
 }
 

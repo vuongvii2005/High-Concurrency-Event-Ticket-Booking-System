@@ -17,7 +17,7 @@ try {
   if (privileges?.role !== 'eventhub_app' || privileges.superuser || privileges.schema_create || privileges.migration_access) {
     throw new Error('eventhub_app has unexpected database privileges');
   }
-  for (const index of ['users_email_ci_unique', 'bookings_expiry_idx', 'payments_provider_reference_unique', 'payments_one_success_per_booking', 'tickets_item_sequence_unique']) {
+  for (const index of ['users_email_ci_unique', 'bookings_expiry_idx', 'bookings_event_created_idx', 'payments_provider_reference_unique', 'payments_one_success_per_booking', 'tickets_item_sequence_unique']) {
     const rows: Array<{ name: string | null }> = await runner.query('SELECT to_regclass($1)::text AS name', [`public.${index}`]);
     if (rows[0]?.name !== index) throw new Error(`Missing index: ${index}`);
   }
@@ -65,7 +65,8 @@ try {
   await rejects("INSERT INTO payments (booking_id,provider,provider_reference,amount,status) VALUES ($1,'simulated',$2,100,'succeeded')", [booking, randomUUID()], '23505', 'one successful payment');
   await rejects("INSERT INTO payments (booking_id,provider,provider_reference,amount,status) VALUES ($1,'simulated',$2,100,'failed')", [booking, reference], '23505', 'duplicate callback reference');
   await rejects('INSERT INTO tickets (booking_item_id,sequence_no,code) VALUES ($1,1,$2)', [item, randomUUID()], '23505', 'ticket issuance idempotency');
-  console.log('All seven tables and eight integrity checks passed. Test rows will be rolled back.');
+  await rejects("UPDATE tickets SET status='used',used_at=now(),used_by=$2 WHERE booking_item_id=$1", [item, randomUUID()], '23503', 'check-in operator FK');
+  console.log('All seven tables and nine integrity checks passed. Test rows will be rolled back.');
 } finally {
   if (runner.isTransactionActive) await runner.rollbackTransaction();
   await runner.release();

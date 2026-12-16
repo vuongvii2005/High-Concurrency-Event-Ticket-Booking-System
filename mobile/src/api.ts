@@ -4,7 +4,24 @@ export const API = process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'android'
 export type EventSummary = { id: string; title: string; venue_name: string; starts_at: string; currency: string };
 export type TicketType = { id: string; name: string; price: string; available: number; sale_starts_at: string; sale_ends_at: string };
 export type EventDetail = EventSummary & { description: string | null; ticketTypes: TicketType[] };
-export type Booking = { id: string; status: string; total_amount: string; expires_at: string; items: { ticket_type_name: string; quantity: number; unit_price: string }[]; tickets: { code: string; status: string }[] };
+export const bookingLabels = {
+  held: 'Đang giữ vé', confirmed: 'Đã xác nhận', expired: 'Đã hết hạn', cancelled: 'Đã hủy',
+};
+export type BookingSummary = {
+  id: string;
+  title: string;
+  status: keyof typeof bookingLabels;
+  total_amount: string;
+  expires_at: string;
+  created_at: string;
+};
+export type Booking = BookingSummary & {
+  venue_name: string;
+  starts_at: string;
+  server_time: string;
+  items: { ticket_type_name: string; quantity: number; unit_price: string }[];
+  tickets: { code: string; status: 'valid' | 'used' | 'void'; used_at: string | null; ticket_type_name: string }[];
+};
 
 export async function api<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
   const response = await fetch(`${API}${path}`, {
