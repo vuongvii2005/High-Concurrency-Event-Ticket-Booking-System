@@ -1,0 +1,68 @@
+name: Verify EventHub
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [backend, frontend, mobile]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: ${{ matrix.app }}/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npm run lint
+      - name: API and PostgreSQL lifecycle
+        if: matrix.app == 'backend'
+        env:
+          DB_HOST: 127.0.0.1
+          DB_NAME: eventhub_test
+          DB_USER: eventhub_app
+          DB_MIGRATION_USER: eventhub_migrator
+        run: |
+          sudo systemctl start postgresql
+          DB_PASSWORD=$(openssl rand -hex 32)
+          DB_MIGRATION_PASSWORD=$(openssl rand -hex 32)
+          JWT_SECRET=$(openssl rand -hex 32)
+          export DB_PASSWORD DB_MIGRATION_PASSWORD JWT_SECRET
+          sudo -u postgres psql -q -X -v ON_ERROR_STOP=1 <<SQL
+          CREATE ROLE eventhub_migrator LOGIN PASSWORD '$DB_MIGRATION_PASSWORD';
+          CREATE ROLE eventhub_app LOGIN PASSWORD '$DB_PASSWORD';
+          CREATE DATABASE eventhub_test OWNER eventhub_migrator ENCODING 'UTF8' TEMPLATE template0;
+          \connect eventhub_test
+          ALTER DEFAULT PRIVILEGES FOR ROLE eventhub_migrator IN SCHEMA public
+            GRANT SELECT, INSERT, UPDATE ON TABLES TO eventhub_app;
+          SQL
+          npm run db:migrate
+          node dist/database/verify.js
+          npx tsc --noEmit
+          npm test
+          npm run test:e2e
+      - if: matrix.app == 'frontend'
+        run: npm run build
+      - name: Check Expo bundles
+        if: matrix.app == 'mobile'
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: |
+          npx tsc --noEmit
+          npx expo export --platform all --max-workers 2
