@@ -74,13 +74,13 @@ export default function Home() {
   return (
     <View style={styles.page}>
       <View style={styles.top}>
-        <Text style={styles.title}>Đi đâu tiếp?</Text>
+        <Text accessibilityRole="header" style={styles.title}>
+          Sự kiện
+        </Text>
         <View style={styles.links}>
-          {email && (
-            <Pressable accessibilityRole="button" onPress={() => router.push('/bookings')}>
-              <Text style={styles.link}>Vé của tôi</Text>
-            </Pressable>
-          )}
+          <Pressable accessibilityRole="button" onPress={() => router.push('/bookings')}>
+            <Text style={styles.link}>Vé của tôi</Text>
+          </Pressable>
           <Pressable accessibilityRole="button" onPress={() => router.push('/account')}>
             <Text style={styles.link}>{email ? 'Tài khoản' : 'Đăng nhập'}</Text>
           </Pressable>
@@ -120,8 +120,9 @@ export default function Home() {
           );
         })}
         <Pressable
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked: available }}
+          accessibilityRole="button"
+          accessibilityLabel={available ? 'Bỏ lọc sự kiện còn vé' : 'Chỉ hiện sự kiện còn vé'}
+          accessibilityState={{ selected: available }}
           style={[styles.filter, available && styles.selected]}
           onPress={() => setAvailable(!available)}
         >
@@ -184,8 +185,8 @@ export default function Home() {
               onPress={() => router.push({ pathname: '/events/[id]', params: { id: item.id } })}
             >
               <View style={styles.date}>
-                <Text style={styles.day}>{String(start.getDate()).padStart(2, '0')}</Text>
                 <Text style={styles.month}>Thg {start.getMonth() + 1}</Text>
+                <Text style={styles.day}>{String(start.getDate()).padStart(2, '0')}</Text>
               </View>
               <View style={styles.info}>
                 <Text style={styles.name}>{item.title}</Text>
@@ -193,7 +194,7 @@ export default function Home() {
                 <View style={styles.bottom}>
                   <Text style={styles.time}>
                     {start.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })} ·{' '}
-                    {start.getFullYear()}
+                    {start.toLocaleDateString('vi-VN', { weekday: 'short' })} · {start.getFullYear()}
                   </Text>
                   <Text style={item.sale_state === 'on_sale' ? styles.price : styles.muted}>{price}</Text>
                 </View>
@@ -216,8 +217,8 @@ const styles = StyleSheet.create({
     gap: 8,
     flexWrap: 'wrap',
   },
-  links: { flexDirection: 'row', gap: 15 },
-  link: { color: colors.accent, fontWeight: '600', paddingVertical: 10, fontSize: 14 },
+  links: { flexDirection: 'row', gap: 16 },
+  link: { color: colors.accent, fontWeight: '600', paddingVertical: 13, fontSize: 14 },
   title: { fontSize: 23, fontWeight: '700', color: colors.ink },
   search: {
     flexDirection: 'row',
@@ -225,16 +226,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     backgroundColor: colors.surface,
     borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: 10,
+    borderColor: colors.control,
+    borderRadius: 6,
   },
   input: { fontSize: 16, color: colors.ink, flex: 1, paddingVertical: 13 },
-  filters: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 12, marginBottom: 20 },
+  filters: { flexDirection: 'row', gap: 6, flexWrap: 'wrap', marginTop: 12, marginBottom: 8 },
   filter: {
     backgroundColor: colors.surface,
     borderRadius: 8,
     paddingVertical: 10,
-    paddingHorizontal: 10,
+    paddingHorizontal: 8,
+    minHeight: 44,
+    justifyContent: 'center',
     borderColor: colors.line,
     borderWidth: 1,
   },
@@ -245,18 +248,33 @@ const styles = StyleSheet.create({
   error: { color: '#9b1c2d' },
   empty: { paddingVertical: 36, alignItems: 'center', gap: 5 },
   card: {
-    backgroundColor: colors.surface,
-    borderRadius: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.line,
+    paddingVertical: 18,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+  },
+  date: {
+    borderRadius: 6,
     borderWidth: 1,
     borderColor: colors.line,
-    padding: 15,
-    flexDirection: 'row',
-    gap: 14,
-    marginBottom: 12,
+    overflow: 'hidden',
+    alignItems: 'center',
+    backgroundColor: colors.surface,
+    minWidth: 52,
   },
-  date: { borderRightWidth: 1, borderRightColor: colors.line, paddingRight: 14, alignItems: 'center' },
-  day: { color: colors.accent, fontSize: 26, fontWeight: '700', fontVariant: ['tabular-nums'] },
-  month: { fontSize: 13, color: colors.muted },
+  day: { color: colors.ink, fontSize: 22, fontWeight: '600', fontVariant: ['tabular-nums'], marginVertical: 3 },
+  month: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.accent,
+    backgroundColor: colors.pale,
+    textAlign: 'center',
+    paddingVertical: 3,
+    paddingHorizontal: 5,
+    width: '100%',
+  },
   info: { flex: 1 },
   name: { fontWeight: '700', color: colors.ink, fontSize: 17 },
   venue: { fontSize: 14, marginTop: 4, color: colors.muted },
@@ -266,7 +284,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     flexWrap: 'wrap',
-    marginTop: 14,
+    marginTop: 8,
   },
   price: { fontWeight: '600', color: colors.accent, fontSize: 14 },
   muted: { color: colors.muted, fontSize: 13, fontWeight: '500' },

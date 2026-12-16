@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, Injectable, NotFoundException, OnModuleDestroy, OnModuleInit, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { DataSource, type EntityManager } from 'typeorm';
 import { createHash, randomUUID } from 'node:crypto';
 import { AuthGuard, uuid } from './auth.js';
@@ -34,11 +34,43 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       (SELECT message FROM event_updates WHERE event_id=b.event_id ORDER BY created_at DESC,id DESC LIMIT 1) AS notice
       FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.buyer_id=$1 ORDER BY b.created_at DESC LIMIT 100`, [actor.id]);
   }
+  async wallet(actor: Actor, view = 'active', page = '1') {
+    if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
+    if (view !== 'active' && view !== 'history') throw new BadRequestException('Invalid wallet view');
+    if (typeof page !== 'string' || !/^[1-9]\d{0,6}$/.test(page)) throw new BadRequestException('Invalid page');
+    const size = 20;
+    // Classify before paginating. An overdue hold may still be waiting for the expiry worker.
+    const rows = await this.db.query(
+      `WITH wallet AS (
+         SELECT b.id,b.event_id,b.total_amount,b.created_at,b.expires_at,
+           CASE WHEN b.status='held' AND b.expires_at<=now() THEN 'expired' ELSE b.status END AS status,
+           e.title,e.venue_name,e.starts_at,e.ends_at,e.status AS event_status,
+           (b.status='held' AND b.expires_at>now() OR
+            b.status='confirmed' AND e.status='published' AND e.ends_at>now() AND EXISTS (
+              SELECT 1 FROM booking_items i JOIN tickets t ON t.booking_item_id=i.id
+              WHERE i.booking_id=b.id AND t.status='valid'
+            )) AS active
+         FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.buyer_id=$1
+       )
+       SELECT w.*,now() AS server_time,
+         (SELECT sum(quantity)::int FROM booking_items WHERE booking_id=w.id) AS quantity,
+         (SELECT count(*)::int FROM booking_items i JOIN tickets t ON t.booking_item_id=i.id
+          WHERE i.booking_id=w.id AND t.status='used') AS checked_in,
+         (SELECT message FROM event_updates WHERE event_id=w.event_id ORDER BY created_at DESC,id DESC LIMIT 1) AS notice
+       FROM wallet w WHERE active=$2
+       ORDER BY CASE WHEN active AND status='held' THEN expires_at END ASC NULLS LAST,
+         CASE WHEN active THEN starts_at END ASC,created_at DESC,id DESC
+       LIMIT $3 OFFSET $4`,
+      [actor.id, view === 'active', size + 1, (Number(page) - 1) * size],
+    );
+    return { bookings: rows.slice(0, size), hasNext: rows.length > size };
+  }
+
   async get(actor: Actor, id: string) {
     if (!uuid.test(id)) throw new BadRequestException('Invalid booking ID');
     return this.db.transaction('REPEATABLE READ', async (manager) => {
       const rows = await manager.query(`SELECT b.id,b.event_id,b.buyer_id,b.status,b.total_amount,b.currency,b.expires_at,b.created_at,
-        e.title,e.venue_name,e.starts_at,e.status AS event_status,clock_timestamp() AS server_time,
+        e.title,e.venue_name,e.starts_at,e.ends_at,e.status AS event_status,clock_timestamp() AS server_time,
         (SELECT message FROM event_updates WHERE event_id=b.event_id ORDER BY created_at DESC,id DESC LIMIT 1) AS notice,
         EXISTS (SELECT 1 FROM payments WHERE booking_id=b.id AND status='refunded' AND provider='simulated') AS refunded
         FROM bookings b JOIN events e ON e.id=b.event_id WHERE b.id=$1`, [id]);
@@ -190,7 +222,11 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
 export class BookingsController {
   constructor(private readonly bookings: BookingsService) {}
   @Get() list(@Req() request: AuthRequest) { return this.bookings.list(request.actor); }
-  @Get(':id') get(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.get(request.actor, id); }
+  @Get('wallet') @Header('Cache-Control', 'private, no-store')
+  wallet(@Req() request: AuthRequest, @Query('view') view?: string, @Query('page') page?: string) {
+    return this.bookings.wallet(request.actor, view, page);
+  }
+  @Get(':id') @Header('Cache-Control', 'private, no-store') get(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.get(request.actor, id); }
   @Post() reserve(@Req() request: AuthRequest, @Body() body: unknown) { return this.bookings.reserve(request.actor, body); }
   @Post(':id/cancel') cancel(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.cancel(request.actor, id); }
   @Post(':id/pay-simulated') pay(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.pay(request.actor, id); }

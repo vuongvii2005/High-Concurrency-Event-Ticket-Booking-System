@@ -67,4 +67,5 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
         run: |
           npx tsc --noEmit
+          node --test test/*.test.mjs
           npx expo export --platform all --max-workers 2

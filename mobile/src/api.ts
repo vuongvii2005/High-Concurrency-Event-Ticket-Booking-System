@@ -45,28 +45,67 @@ export type BookingSummary = {
   expires_at: string;
   created_at: string;
 };
+export type WalletEntry = BookingSummary & {
+  venue_name: string;
+  starts_at: string;
+  ends_at: string;
+  server_time: string;
+  quantity: number;
+  checked_in: number;
+};
 export type Booking = BookingSummary & {
+  ends_at: string;
   refunded: boolean;
   venue_name: string;
   starts_at: string;
   server_time: string;
   items: { ticket_type_name: string; quantity: number; unit_price: string }[];
-  tickets: { code: string; status: 'valid' | 'used' | 'void'; used_at: string | null; ticket_type_name: string }[];
+  tickets: {
+    id: string;
+    code: string;
+    status: 'valid' | 'used' | 'void';
+    used_at: string | null;
+    ticket_type_name: string;
+  }[];
 };
 
+// A transport failure can occur after PostgreSQL has committed a reservation.
+export class ConnectionError extends Error {}
+
 export async function api<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
-  const response = await fetch(`${API}${path}`, {
-    method,
-    headers: {
-      ...(body ? { 'content-type': 'application/json' } : {}),
-      ...(token ? { authorization: `Bearer ${token}` } : {}),
-    },
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  const data = await response.json();
-  if (!response.ok)
-    throw new Error(
-      Array.isArray(data.message) ? data.message.join(', ') : (data.message ?? `HTTP ${response.status}`),
-    );
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 15000);
+  let response: Response;
+  let data;
+  try {
+    response = await fetch(`${API}${path}`, {
+      method,
+      signal: controller.signal,
+      headers: {
+        ...(body ? { 'content-type': 'application/json' } : {}),
+        ...(token ? { authorization: `Bearer ${token}` } : {}),
+      },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    data = await response.json();
+  } catch {
+    throw new ConnectionError('Mất kết nối. Kiểm tra mạng rồi thử lại.');
+  } finally {
+    clearTimeout(timeout);
+  }
+  if (response.status >= 500 || !data) throw new ConnectionError('Máy chủ chưa phản hồi. Hãy thử lại.');
+  if (!response.ok) {
+    if (response.status === 401)
+      throw new Error(token ? 'Phiên đã hết hạn. Vui lòng đăng nhập lại.' : 'Email hoặc mật khẩu chưa đúng.');
+    const message = data?.message;
+    if (message === 'Email already registered') throw new Error('Email đã được đăng ký. Hãy đăng nhập.');
+    if (message === 'Ticket class unavailable or sold out')
+      throw new Error('Số vé vừa thay đổi. Vui lòng kiểm tra lại hạng vé.');
+    if (message === 'Event not found' || message === 'Event is unavailable')
+      throw new Error('Sự kiện không còn mở bán.');
+    if (message === 'Booking amount too large') throw new Error('Tổng tiền vượt giới hạn. Vui lòng giảm số vé.');
+    if (typeof message === 'string' && /[^\u0020-\u007e]/.test(message)) throw new Error(message);
+    throw new Error('Chưa thể thực hiện yêu cầu. Kiểm tra thông tin và thử lại.');
+  }
   return data as T;
 }

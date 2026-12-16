@@ -105,6 +105,46 @@ describe.runIf(process.env.DB_NAME?.endsWith('_test'))('Ticket lifecycle (Postgr
   const cancel = (id: string, actor = customer) =>
     api.post('/api/bookings/' + id + '/cancel').set('Authorization', actor);
 
+  it('keeps usable tickets ahead of old orders without exposing admission codes', async () => {
+    const event = await show(4);
+    const requestWallet = (query = '', actor = customer) =>
+      api.get('/api/bookings/wallet' + query).set('Authorization', actor);
+    await requestWallet('', owner).expect(403);
+    await requestWallet('?view=other').expect(400);
+    await requestWallet('?page=0').expect(400);
+    const [tier] = (await event.report()).body.ticketTypes;
+    const { body: order } = await api.post('/api/bookings').set('Authorization', customer)
+      .send({ eventId: event.id, idempotencyKey: randomUUID(), items: [{ ticketTypeId: tier.id, quantity: 2 }] })
+      .expect(201);
+    const { body: paid } = await pay(order.id).expect(201);
+    const { body: hold } = await event.reserve().expect(201);
+    const [buyer] = await db.query('SELECT buyer_id FROM bookings WHERE id=$1', [order.id]);
+    await db.query(
+      `INSERT INTO bookings (event_id,buyer_id,idempotency_key,request_hash,status,expires_at,total_amount)
+       SELECT $1,$2,gen_random_uuid(),repeat('a',64),'expired',now(),100 FROM generate_series(1,101)`,
+      [event.id, buyer.buyer_id],
+    );
+    const current = await requestWallet().expect('Cache-Control', 'private, no-store').expect(200);
+    expect(current.body.bookings[0].id).toBe(hold.id);
+    expect(current.body.bookings).toContainEqual(expect.objectContaining({ id: order.id, checked_in: 0, quantity: 2 }));
+    expect(current.text).not.toContain(paid.tickets[0].code);
+    expect((await requestWallet('', await account('CUSTOMER'))).body.bookings).toEqual([]);
+    await db.query("UPDATE bookings SET expires_at=now()-interval '1 second' WHERE id=$1", [hold.id]);
+    await event.scan(paid.tickets[0].code).expect(200);
+    const partial = await requestWallet();
+    expect(partial.body.bookings).toContainEqual(expect.objectContaining({ id: order.id, checked_in: 1 }));
+    expect(partial.body.bookings.map((b: { id: string }) => b.id)).not.toContain(hold.id);
+    await event.scan(paid.tickets[1].code).expect(200);
+    expect((await requestWallet()).body.bookings.map((b: { id: string }) => b.id)).not.toContain(order.id);
+    const first = (await requestWallet('?view=history')).body;
+    const second = (await requestWallet('?view=history&page=2')).body;
+    expect(first.hasNext).toBe(true);
+    expect(new Set([...first.bookings, ...second.bookings].map(b => b.id)).size).toBe(40);
+    const last = (await requestWallet('?view=history&page=6')).body;
+    expect(last.bookings).toContainEqual(expect.objectContaining({ id: hold.id, status: 'expired' }));
+    expect(last.bookings).toContainEqual(expect.objectContaining({ id: order.id, checked_in: 2 }));
+  });
+
   it('saves a complete event in one transaction and safely resumes drafts', async () => {
     const time = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
     const event = { title: randomUUID(), venueName: 'Nhà hát', startsAt: time(2), endsAt: time(4) };

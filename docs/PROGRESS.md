@@ -1,5 +1,14 @@
 ﻿# Tiến độ EventHub
 
+## Ví vé khách hàng ngày 17/12/2026
+
+- [Ảnh và kịch bản kiểm tra](wallet/README.md). Expo có hai mục Sắp dùng và Lịch sử. Đơn nhóm hiện một mã mỗi lần, giữ nguyên vé đã quét và chọn vé chưa dùng đầu tiên khi mở lại. Khách có thể kiểm tra ví hoặc thử lại yêu cầu giữ chỗ khi mất kết nối.
+- Triển khai backend trước mobile để có `GET /api/bookings/wallet`. Phân loại đơn trước khi phân trang, loại bỏ giới hạn 100 đơn của giao diện cũ, giữ nguyên API danh sách cũ. Không thêm migration hay thư viện. Khóa thử lại chỉ được giữ khi màn hình đặt vé còn mở.
+- PostgreSQL cục bộ riêng qua 10 kiểm tra toàn vẹn. Backend qua build, TypeScript, lint, 1 unit và 18 e2e. Mobile qua lint, TypeScript, 2 bài kiểm thử Node và Expo export Android, iOS, web. Đã thêm kiểm thử ví vào GitHub Actions.
+- Chrome trên Expo web tại 320, 390 và 768 px qua đăng ký, chọn vé, mất phản hồi sau khi giữ vé cuối, thử lại cùng khóa, thanh toán giả lập, giải mã ba QR, soát từng vé, hủy khi QR đang mở và đăng xuất. axe-core không báo vi phạm A/AA trong các trạng thái đã quét ở 390 px.
+- Hai tiến trình API chung PostgreSQL nhận 20 yêu cầu giống nhau và tạo 1 đơn. Từ chối 12 lượt tranh vé cuối. 8 lần xác nhận giả lập tạo 1 vé. 30 lượt soát đồng thời cho 1 lượt vào cửa và 29 phản hồi đã dùng. Cả hai API trả cùng kết quả lịch sử.
+- Chưa kiểm tra trên thiết bị vật lý hoặc với trình đọc màn hình. Cần thử chuyển ứng dụng sang nền, mất mạng lâu và camera qua HTTPS. Không sử dụng dữ liệu thật hoặc thanh toán thật.
+
 ## Web ban tổ chức ngày 17/12/2026
 
 - [Ảnh giao diện, tài liệu tham khảo và kịch bản kiểm tra](organizer/README.md). Gộp tổng quan và danh sách, tìm không dấu, lọc kèm số lượng, trả tiêu điểm khi quay lại, soát QR liên tục và nhập mã bằng Enter. Chỉ thay đổi web cho ban tổ chức, giữ ứng dụng Expo của khách hàng.

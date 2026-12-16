@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+import { ActivityIndicator, AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { TicketPass } from '../../TicketPass';
+import { showTime } from '../../wallet';
 import { api, bookingLabels, type Booking } from '../../api';
 import { useSession } from '../../session';
 import { colors } from '../../theme';
@@ -46,15 +47,32 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
     [path, token],
   );
 
+  const watching =
+    booking?.status === 'confirmed' &&
+    booking.tickets.some((t) => t.status === 'valid') &&
+    Date.parse(booking.server_time) < Date.parse(booking.ends_at);
   useFocusEffect(
     useCallback(() => {
-      void load();
-      const refresh = setInterval(() => void load(), 30_000);
+      let active = true;
+      let timer: ReturnType<typeof setTimeout>;
+      let generation = 0;
+      function refresh() {
+        const run = ++generation;
+        clearTimeout(timer);
+        if (AppState.currentState === 'background') return;
+        void load().finally(() => {
+          if (active && generation === run) timer = setTimeout(refresh, watching ? 5000 : 30000);
+        });
+      }
+      refresh();
+      const sub = AppState.addEventListener('change', refresh);
       return () => {
-        clearInterval(refresh);
+        active = false;
+        sub.remove();
+        clearTimeout(timer);
         latest.current++;
       };
-    }, [load]),
+    }, [load, watching]),
   );
 
   useEffect(() => {
@@ -113,13 +131,21 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
   return (
     <ScrollView contentContainerStyle={styles.page}>
       <Text style={styles.kicker}>Đơn #{booking.id.slice(0, 8)}</Text>
-      <Text style={styles.title}>{booking.title}</Text>
+      <Text accessibilityRole="header" style={styles.title}>
+        {booking.title}
+      </Text>
       <Text style={styles.meta}>
-        {booking.venue_name} · {new Date(booking.starts_at).toLocaleString('vi-VN')}
+        {showTime(booking.starts_at)} · {booking.venue_name}
       </Text>
       <Text accessibilityLiveRegion="polite" style={styles.state}>
         {booking.event_status === 'cancelled' ? 'Sự kiện đã hủy' : bookingLabels[status]}
       </Text>
+      {error ? (
+        <Text accessibilityRole="alert" style={styles.error}>
+          {error}
+        </Text>
+      ) : null}
+      {status === 'confirmed' && booking.event_status !== 'cancelled' && <TicketPass tickets={booking.tickets} />}
       {booking.notice && (
         <View style={styles.notice}>
           <Text style={styles.kicker}>Thông báo từ ban tổ chức</Text>
@@ -182,27 +208,6 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
       {status === 'confirmed' && (
         <Text style={styles.note}>Đã thanh toán giả lập. Mỗi mã QR chỉ dùng một lần tại cửa.</Text>
       )}
-      {booking.tickets.map((ticket) => (
-        <View key={ticket.code} style={styles.ticket}>
-          <Text style={styles.ticketName}>{ticket.ticket_type_name}</Text>
-          {ticket.status === 'valid' ? (
-            <>
-              <View style={styles.qr}>
-                <QRCode value={ticket.code} size={174} quietZone={16} />
-              </View>
-              <Text selectable style={styles.code}>
-                {ticket.code}
-              </Text>
-            </>
-          ) : (
-            <Text style={styles.meta}>
-              {ticket.status === 'used' ? 'Đã sử dụng' : 'Vé đã hủy'}
-              {ticket.used_at ? ' · ' + new Date(ticket.used_at).toLocaleString('vi-VN') : ''}
-            </Text>
-          )}
-        </View>
-      ))}
-      {error ? <Text style={styles.error}>{error}</Text> : null}
       {refresh}
     </ScrollView>
   );
@@ -226,12 +231,17 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   timer: { fontVariant: ['tabular-nums'], fontSize: 22, fontWeight: '700', color: colors.accent },
-  qr: { alignItems: 'center', paddingVertical: 10 },
-  ticketName: { color: colors.ink, fontWeight: '700', textAlign: 'center', fontSize: 18 },
-  page: { flexGrow: 1, padding: 20, backgroundColor: colors.background },
-  kicker: { color: colors.accent, fontSize: 11, fontWeight: '700', letterSpacing: 1 },
-  title: { color: colors.ink, fontSize: 28, fontWeight: '700', marginTop: 8 },
-  state: { color: colors.accent, fontWeight: '700', marginTop: 8, marginBottom: 24 },
+  page: {
+    flexGrow: 1,
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
+    padding: 18,
+    backgroundColor: colors.background,
+  },
+  kicker: { color: colors.accent, fontSize: 13, fontWeight: '700', letterSpacing: 0.3 },
+  title: { color: colors.ink, fontSize: 24, fontWeight: '700', marginTop: 8 },
+  state: { color: colors.accent, fontWeight: '700', marginTop: 8, marginBottom: 14 },
   row: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -245,15 +255,6 @@ const styles = StyleSheet.create({
   note: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   button: { backgroundColor: colors.accent, borderRadius: 8, padding: 16, alignItems: 'center', marginTop: 18 },
   buttonText: { color: '#fff', fontWeight: '700' },
-  ticket: {
-    marginTop: 16,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: colors.line,
-    borderRadius: 8,
-    backgroundColor: colors.surface,
-  },
-  code: { color: colors.ink, fontFamily: 'monospace', fontSize: 13, textAlign: 'center' },
-  error: { color: '#a61b35', marginTop: 14 },
-  link: { color: colors.accent, marginTop: 12 },
+  error: { color: colors.error, marginBottom: 14 },
+  link: { color: colors.accent, paddingVertical: 16, fontWeight: '600' },
 });
