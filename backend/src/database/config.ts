@@ -3,6 +3,7 @@ import type { DataSourceOptions } from 'typeorm';
 import { Booking, BookingItem, Event, Payment, Ticket, TicketType, User } from './entities.js';
 import { InitialSchema1765680000000 } from './migrations/1765680000000-InitialSchema.js';
 import { TicketCheckIn1797465600000 } from './migrations/1797465600000-TicketCheckIn.js';
+import { EventSales1797465601000 } from './migrations/1797465601000-EventSales.js';
 
 export function databaseOptions(): Extract<DataSourceOptions, { type: 'postgres' }> {
   const password = process.env.DB_PASSWORD;
@@ -18,7 +19,7 @@ export function databaseOptions(): Extract<DataSourceOptions, { type: 'postgres'
     username: process.env.DB_USER ?? 'eventhub_app',
     password,
     entities: [User, Event, TicketType, Booking, BookingItem, Payment, Ticket],
-    migrations: [InitialSchema1765680000000, TicketCheckIn1797465600000],
+    migrations: [InitialSchema1765680000000, TicketCheckIn1797465600000, EventSales1797465601000],
     synchronize: false,
     migrationsRun: false,
   };

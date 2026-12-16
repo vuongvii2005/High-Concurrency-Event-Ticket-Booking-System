@@ -75,8 +75,9 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     if (!Number.isInteger(holdMinutes) || holdMinutes < 1 || holdMinutes > 60) throw new Error('BOOKING_HOLD_MINUTES must be between 1 and 60');
     try {
       const id = await this.db.transaction(async (manager) => {
-        const events = await manager.query("SELECT currency FROM events WHERE id=$1 AND status='published' AND starts_at>now()", [eventId]);
+        const events = await manager.query("SELECT currency,sales_paused FROM events WHERE id=$1 AND status='published' AND starts_at>now() FOR SHARE", [eventId]);
         if (!events[0]) throw new NotFoundException('Event is unavailable');
+        if (events[0].sales_paused) throw new ConflictException('Sự kiện đang tạm dừng bán vé.');
         let total = 0n;
         const snapshots: Array<ItemInput & { name: string; price: string }> = [];
         for (const item of items) {
@@ -113,6 +114,19 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
       throw error;
     }
   }
+  async cancel(actor: Actor, id: string) {
+    if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
+    if (!uuid.test(id)) throw new BadRequestException('Invalid booking ID');
+    await this.db.transaction(async (manager) => {
+      const [order] = await manager.query('SELECT status FROM bookings WHERE id=$1 AND buyer_id=$2 FOR UPDATE', [id, actor.id]);
+      if (!order) throw new NotFoundException('Booking not found');
+      if (order.status === 'cancelled' || order.status === 'expired') return;
+      if (order.status !== 'held') throw new ConflictException('Đơn đã xác nhận, không thể hủy giữ chỗ.');
+      await this.release(manager, [id], 'cancelled');
+    });
+    return this.get(actor, id);
+  }
+
   async pay(actor: Actor, id: string) {
     if (actor.role !== 'CUSTOMER') throw new ForbiddenException();
     if (!uuid.test(id)) throw new BadRequestException('Invalid booking ID');
@@ -151,7 +165,7 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
   }
 
   // Callers hold the booking locks. Lock inventory in the same order as reserve and pay across the entire batch.
-  private async release(manager: EntityManager, ids: string[]) {
+  private async release(manager: EntityManager, ids: string[], reason: 'expired' | 'cancelled' = 'expired') {
     const items = await manager.query(
       `SELECT ticket_type_id, sum(quantity) AS quantity FROM booking_items
        WHERE booking_id = ANY($1::uuid[]) GROUP BY ticket_type_id ORDER BY ticket_type_id`, [ids],
@@ -159,7 +173,10 @@ export class BookingsService implements OnModuleInit, OnModuleDestroy {
     for (const item of items) {
       await manager.query('UPDATE ticket_types SET held_count=held_count-$2,updated_at=now() WHERE id=$1', [item.ticket_type_id, item.quantity]);
     }
-    await manager.query("UPDATE bookings SET status='expired',updated_at=now() WHERE id=ANY($1::uuid[])", [ids]);
+    await manager.query(
+      `UPDATE bookings SET status=CASE WHEN expires_at<=clock_timestamp() THEN 'expired' ELSE $2 END,
+       updated_at=clock_timestamp() WHERE id=ANY($1::uuid[])`, [ids, reason],
+    );
   }
 }
 
@@ -169,5 +186,6 @@ export class BookingsController {
   @Get() list(@Req() request: AuthRequest) { return this.bookings.list(request.actor); }
   @Get(':id') get(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.get(request.actor, id); }
   @Post() reserve(@Req() request: AuthRequest, @Body() body: unknown) { return this.bookings.reserve(request.actor, body); }
+  @Post(':id/cancel') cancel(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.cancel(request.actor, id); }
   @Post(':id/pay-simulated') pay(@Req() request: AuthRequest, @Param('id') id: string) { return this.bookings.pay(request.actor, id); }
 }

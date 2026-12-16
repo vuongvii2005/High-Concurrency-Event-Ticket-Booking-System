@@ -27,15 +27,16 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
   const [remaining, setRemaining] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const latest = useRef(0);
 
   const load = useCallback(
-    async (afterPaymentError = false) => {
+    async (afterActionError = false) => {
       const request = ++latest.current;
       try {
         const data = await api<Booking>(path, 'GET', undefined, token);
         if (request !== latest.current) return;
-        if (!afterPaymentError || data.status !== 'held' || !secondsLeft(data)) setError('');
+        if (!afterActionError || data.status !== 'held' || !secondsLeft(data)) setError('');
         setRemaining(secondsLeft(data));
         setBooking(data);
       } catch (cause) {
@@ -68,19 +69,20 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
     return () => clearInterval(timer);
   }, [booking, load]);
 
-  async function pay() {
+  async function update(action: 'pay-simulated' | 'cancel') {
     if (busy || remaining <= 0) return;
     latest.current++;
     setBusy(true);
     setError('');
     try {
-      const paid = await api<Booking>(path + '/pay-simulated', 'POST', undefined, token);
+      const updated = await api<Booking>(path + '/' + action, 'POST', undefined, token);
       latest.current++;
-      setBooking(paid);
+      setBooking(updated);
     } catch (cause) {
       setError((cause as Error).message);
       await load(true);
     } finally {
+      setConfirmCancel(false);
       setBusy(false);
     }
   }
@@ -136,16 +138,30 @@ function BookingDetail({ id, token }: { id: string; token: string }) {
               {pad(Math.floor(remaining / 60))}:{pad(remaining % 60)}
             </Text>
           </View>
-          <Text style={styles.note}>Thanh toán giả lập — không thu tiền thật.</Text>
+          <Text style={styles.note}>
+            {confirmCancel
+              ? 'Hủy giữ chỗ sẽ trả toàn bộ vé của đơn cho người khác. Bạn muốn tiếp tục?'
+              : 'Thanh toán giả lập — không thu tiền thật.'}
+          </Text>
           <Pressable
             accessibilityRole="button"
             style={styles.button}
             disabled={busy || !remaining}
-            onPress={() => void pay()}
+            onPress={() => void update(confirmCancel ? 'cancel' : 'pay-simulated')}
           >
-            <Text style={styles.buttonText}>{busy ? 'Đang xử lý…' : 'Xác nhận thanh toán giả lập'}</Text>
+            <Text style={styles.buttonText}>
+              {busy ? 'Đang xử lý…' : confirmCancel ? 'Xác nhận hủy giữ chỗ' : 'Xác nhận thanh toán giả lập'}
+            </Text>
+          </Pressable>
+          <Pressable accessibilityRole="button" disabled={busy} onPress={() => setConfirmCancel(!confirmCancel)}>
+            <Text style={styles.link}>{confirmCancel ? 'Tiếp tục giữ vé' : 'Hủy giữ chỗ'}</Text>
           </Pressable>
         </>
+      )}
+      {(status === 'cancelled' || status === 'expired') && (
+        <Pressable accessibilityRole="button" onPress={() => router.replace('/')}>
+          <Text style={styles.link}>Tìm sự kiện khác</Text>
+        </Pressable>
       )}
       {status === 'expired' && (
         <Text style={styles.note}>Đã hết thời gian giữ vé. Vui lòng đặt lại nếu sự kiện còn vé.</Text>

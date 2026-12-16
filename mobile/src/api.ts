@@ -1,11 +1,38 @@
 import { Platform } from 'react-native';
 
-export const API = process.env.EXPO_PUBLIC_API_URL ?? (Platform.OS === 'android' ? 'http://10.0.2.2:3000/api' : 'http://localhost:3000/api');
-export type EventSummary = { id: string; title: string; venue_name: string; starts_at: string; currency: string };
-export type TicketType = { id: string; name: string; price: string; available: number; sale_starts_at: string; sale_ends_at: string };
-export type EventDetail = EventSummary & { description: string | null; ticketTypes: TicketType[] };
+export const API =
+  process.env.EXPO_PUBLIC_API_URL ??
+  (Platform.OS === 'android' ? 'http://10.0.2.2:3000/api' : 'http://localhost:3000/api');
+type EventInfo = { id: string; title: string; venue_name: string; starts_at: string; currency: string } & {
+  sales_paused: boolean;
+};
+export const saleLabels = {
+  on_sale: 'Đang bán',
+  paused: 'Tạm dừng bán',
+  upcoming: 'Sắp mở bán',
+  sold_out: 'Hết vé',
+  started: 'Đã bắt đầu',
+  closed: 'Đã đóng bán',
+};
+export type EventSummary = EventInfo & { sale_state: keyof typeof saleLabels; price_from: string | null };
+export type TicketType = {
+  id: string;
+  name: string;
+  price: string;
+  available: number;
+  sale_starts_at: string;
+  sale_ends_at: string;
+};
+export type EventDetail = EventInfo & {
+  server_time: string;
+  description: string | null;
+  ticketTypes: TicketType[];
+};
 export const bookingLabels = {
-  held: 'Đang giữ vé', confirmed: 'Đã xác nhận', expired: 'Đã hết hạn', cancelled: 'Đã hủy',
+  held: 'Đang giữ vé',
+  confirmed: 'Đã xác nhận',
+  expired: 'Đã hết hạn',
+  cancelled: 'Đã hủy',
 };
 export type BookingSummary = {
   id: string;
@@ -26,10 +53,16 @@ export type Booking = BookingSummary & {
 export async function api<T>(path: string, method = 'GET', body?: unknown, token?: string): Promise<T> {
   const response = await fetch(`${API}${path}`, {
     method,
-    headers: { ...(body ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: `Bearer ${token}` } : {}) },
+    headers: {
+      ...(body ? { 'content-type': 'application/json' } : {}),
+      ...(token ? { authorization: `Bearer ${token}` } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(Array.isArray(data.message) ? data.message.join(', ') : data.message ?? `HTTP ${response.status}`);
+  if (!response.ok)
+    throw new Error(
+      Array.isArray(data.message) ? data.message.join(', ') : (data.message ?? `HTTP ${response.status}`),
+    );
   return data as T;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import QrScanner from 'qr-scanner'
-import { request } from './api'
+import { downloadOrders, request } from './api'
 import './Operations.css'
 
 const statuses = { held: 'Đang giữ', confirmed: 'Đã xác nhận', expired: 'Hết hạn', cancelled: 'Đã hủy' }
@@ -14,6 +14,7 @@ const messages = {
 
 type Scan = { result: keyof typeof messages; used_at?: string; ticket_type_name?: string }
 type Report = {
+  sales_paused: boolean
   ticketTypes: {
     id: string
     name: string
@@ -163,6 +164,8 @@ export function Operations({ event, token, onBack }: Props) {
   const [report, setReport] = useState<Report>()
   const [error, setError] = useState(false)
   const [revision, setRevision] = useState(0)
+  const [action, setAction] = useState<'sales' | 'csv'>()
+  const [actionError, setActionError] = useState('')
   const refresh = () => setRevision((value) => value + 1)
 
   useEffect(() => {
@@ -182,6 +185,33 @@ export function Operations({ event, token, onBack }: Props) {
       active = false
     }
   }, [path, token, status, page, revision])
+
+  async function manage(kind: 'sales' | 'csv') {
+    if (!report || action) return
+    setActionError('')
+    setAction(kind)
+    try {
+      if (kind === 'csv') await downloadOrders(event.id, status, token)
+      else {
+        const next = await request<{ sales_paused: boolean }>(
+          path + '/sales',
+          'POST',
+          { paused: !report.sales_paused },
+          token,
+        )
+        setReport((current) => current && { ...current, ...next })
+        refresh()
+      }
+    } catch {
+      setActionError(
+        kind === 'csv'
+          ? 'Không tải được báo cáo CSV.'
+          : 'Chưa thể đổi trạng thái bán vé. Hãy cập nhật và thử lại.',
+      )
+    } finally {
+      setAction(undefined)
+    }
+  }
 
   function changePage(next: number) {
     setPage(next)
@@ -207,6 +237,26 @@ export function Operations({ event, token, onBack }: Props) {
           Cập nhật
         </button>
       </header>
+      {report && !error && (
+        <section className="sales-bar" aria-label="Quản lý bán vé">
+          <div role="status">
+            <strong>{report.sales_paused ? 'Đang tạm dừng bán vé' : 'Bán vé theo lịch'}</strong>
+            <p className="muted">
+              {report.sales_paused
+                ? 'Khách vẫn có thể thanh toán đơn đang giữ.'
+                : 'Tạm dừng chỉ chặn lượt giữ vé mới.'}
+            </p>
+          </div>
+          <button className="secondary" disabled={!!action} onClick={() => void manage('sales')}>
+            {action === 'sales' ? 'Đang cập nhật…' : report.sales_paused ? 'Mở bán lại' : 'Tạm dừng bán'}
+          </button>
+        </section>
+      )}
+      {actionError && (
+        <p role="alert" className="error">
+          {actionError}
+        </p>
+      )}
       <div className="operation-grid">
         <CheckIn path={path} token={token} refresh={refresh} />
         <div className="reports">
@@ -256,6 +306,14 @@ export function Operations({ event, token, onBack }: Props) {
               <section className="panel">
                 <div className="section-head">
                   <h2>Đơn đặt vé</h2>
+                  <button
+                    className="text-button export"
+                    disabled={!!action || !report.orders.length}
+                    onClick={() => void manage('csv')}
+                    title="Tải tất cả đơn khớp bộ lọc, bao gồm các trang khác"
+                  >
+                    {action === 'csv' ? 'Đang xuất…' : 'Xuất CSV'}
+                  </button>
                   <select
                     aria-label="Lọc theo trạng thái"
                     value={status}

@@ -2,6 +2,11 @@
 .operations { font-variant-numeric: tabular-nums; font-size: 14px }
 .operations h1 { font-size: 25px; margin: 12px 0 6px }
 .operations .page-head { align-items: center }
+.sales-bar { display: flex; justify-content: space-between; gap: 12px; align-items: center; flex-wrap: wrap; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 20px; margin-bottom: 18px }
+.sales-bar .muted { margin-top: 3px }
+.operations .export { margin-left: auto; padding: 6px 0 }
+.operations .export:disabled { cursor: default }
+.reports .section-head { flex-wrap: wrap }
 .operation-grid { display: grid; grid-template-columns: minmax(275px, 1fr) minmax(0, 2fr); gap: 20px; align-items: start }
 .reports { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr) }
 .gate h2 { margin-bottom: 6px }

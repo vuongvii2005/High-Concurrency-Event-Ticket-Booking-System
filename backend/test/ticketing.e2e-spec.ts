@@ -102,6 +102,103 @@ describe.runIf(process.env.DB_NAME?.endsWith('_test'))('Ticket lifecycle (Postgr
   }
   const pay = (id: string) => api.post('/api/bookings/' + id + '/pay-simulated').set('Authorization', customer);
 
+  const cancel = (id: string, actor = customer) =>
+    api.post('/api/bookings/' + id + '/cancel').set('Authorization', actor);
+
+  it('searches Vietnamese titles and venues literally and pages tied start times', async () => {
+    const events = await Promise.all([show(1), show(1), show(1)]);
+    const ids = events.map((event) => event.id).sort((a: string, b: string) => a.localeCompare(b));
+    const tag = randomUUID().slice(0, 8);
+    const starts = new Date(Date.now() + 36 * 3600000);
+    await db.query(
+      `UPDATE events SET title=$1, venue_name=$2, starts_at=$3, ends_at=$3::timestamptz + interval '1 hour'
+                    WHERE id=ANY($4::uuid[])`,
+      ['Đêm nhạc ' + tag, 'Hội trường Đà Nẵng 50%_' + tag, starts, ids],
+    );
+    const list = (query: Record<string, string | number | undefined>) => api.get('/api/events').query(query);
+    const query = { q: 'DEM NHAC ' + tag, limit: 2, from: starts.toISOString(), available: 'true' };
+    const first = (await list(query).expect(200)).body;
+    expect(first.map((e: { id: string }) => e.id)).toEqual(ids.slice(0, 2));
+    expect(first[0]).toMatchObject({ sale_state: 'on_sale', price_from: '100.00' });
+    const last = (await list({ ...query, after: first[1].id }).expect(200)).body;
+    expect(last).toHaveLength(1);
+    expect(last[0].id).toBe(ids[2]);
+    expect((await list({ q: 'da nang 50%_' + tag })).body).toHaveLength(3);
+    expect((await list({ q: '50%__' + tag })).body).toEqual([]);
+    expect((await list({ q: tag, until: starts.toISOString() })).body).toEqual([]);
+    await events[0].reserve().expect(201);
+    expect((await list({ q: tag, available: 'true' })).body).toHaveLength(2);
+    for (const bad of [{ limit: 101 }, { limit: 0 }, { after: 'bad' }, { from: 'bad' }, { available: '1' }]) {
+      await list(bad).expect(400);
+    }
+  });
+
+  it('pauses new sales without losing existing holds, then resumes', async () => {
+    const event = await show(2);
+    const sales = (paused: boolean, actor = owner) =>
+      api
+        .post('/api/events/' + event.id + '/sales')
+        .set('Authorization', actor)
+        .send({ paused });
+    await sales(true, other).expect(403);
+    await sales(true, customer).expect(403);
+    const key = randomUUID();
+    const { body } = await event.reserve(key).expect(201);
+    await sales(true).expect(200, { sales_paused: true });
+    expect((await event.report()).body.sales_paused).toBe(true);
+    expect((await event.reserve(key).expect(201)).body.id).toBe(body.id);
+    await event.reserve().expect(409);
+    await pay(body.id).expect(201);
+    await sales(false, admin).expect(200);
+    await event.reserve().expect(201);
+    expect((await event.report()).body.ticketTypes[0]).toMatchObject({
+      sold_count: 1,
+      held_count: 1,
+      available: 0,
+    });
+  });
+
+  it('only lets the buyer release an unpaid booking, exactly once', async () => {
+    const event = await show(1);
+    const { body } = await event.reserve().expect(201);
+    await cancel(body.id, owner).expect(403);
+    await cancel(body.id, await account('CUSTOMER')).expect(404);
+    const both = await Promise.all([cancel(body.id).expect(201), cancel(body.id).expect(201)]);
+    expect(both.every((r) => r.body.status === 'cancelled')).toBe(true);
+    await pay(body.id).expect(409);
+    expect((await event.report()).body.ticketTypes[0].available).toBe(1);
+    const next = (await event.reserve().expect(201)).body;
+    const [paid, cancelled] = await Promise.all([pay(next.id), cancel(next.id)]);
+    expect([paid.status, cancelled.status].sort((a, b) => a - b)).toEqual([201, 409]);
+    const sold = paid.status === 201 ? 1 : 0;
+    expect((await event.report()).body.ticketTypes[0]).toMatchObject({
+      held_count: 0,
+      sold_count: sold,
+      available: 1 - sold,
+    });
+  });
+
+  it('exports the full filtered report without personal data or admission codes', async () => {
+    const event = await show(22);
+    const orders = await Promise.all(Array.from({ length: 22 }, () => event.reserve().expect(201)));
+    const paid = (await pay(orders[0].body.id)).body;
+    await event.scan(paid.tickets[0].code).expect(200);
+    const csv = (actor: string, filter = '') =>
+      api.get('/api/events/' + event.id + '/orders.csv' + filter).set('Authorization', actor);
+    await csv(customer).expect(403);
+    await csv(other).expect(403);
+    await csv(owner, '?status=wrong').expect(400);
+    const all = await csv(admin)
+      .expect(200)
+      .expect('Content-Type', /text\/csv/);
+    expect(all.text.trim().split('\r\n')).toHaveLength(23);
+    const confirmed = await csv(owner, '?status=confirmed').expect(200);
+    expect(confirmed.text.trim().split('\r\n')).toEqual([
+      'order_id,created_at_utc,status,quantity,checked_in,total_amount,currency',
+      [paid.id, paid.created_at, 'confirmed', 1, 1, '100.00', 'VND'].join(','),
+    ]);
+  });
+
   it('admits exactly once, records the operator and restricts event access', async () => {
     const event = await show(2);
     const another = await show(1);

@@ -1,5 +1,5 @@
-import { BadRequestException, Body, Controller, ForbiddenException, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { DataSource } from 'typeorm';
+import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Header, HttpCode, Injectable, NotFoundException, Param, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { DataSource, type EntityManager } from 'typeorm';
 import { randomUUID } from 'node:crypto';
 import { AuthGuard, stringField, uuid } from './auth.js';
 import type { Actor, AuthRequest } from './auth.js';
@@ -21,19 +21,54 @@ function integer(value: unknown, name: string, max: number): number {
 @Injectable()
 export class EventsService {
   constructor(private readonly db: DataSource) {}
-  async list() {
-    return this.db.query("SELECT id,slug,title,venue_name,starts_at,ends_at,currency FROM events WHERE status='published' AND ends_at>now() ORDER BY starts_at LIMIT 100");
+  async list(query: Record<string, unknown>) {
+    const { q, from, until, after, limit = '100', available } = query;
+    if (typeof limit !== 'string' || !/^(?:[1-9]\d?|100)$/.test(limit)) throw new BadRequestException('Invalid limit');
+    if (after !== undefined && (typeof after !== 'string' || !uuid.test(after))) throw new BadRequestException('Invalid event cursor');
+    if (available !== undefined && available !== 'true' && available !== 'false') throw new BadRequestException('Invalid availability');
+    const start = from === undefined ? null : date(from, 'from');
+    const end = until === undefined ? null : date(until, 'until');
+    if (start && end && start >= end) throw new BadRequestException('Invalid date range');
+    const term = q === undefined || q === '' ? '' : stringField(q, 'q', 120);
+    const search = term.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[đĐ]/g, 'd').toLowerCase();
+
+    return this.db.query(
+      `SELECT e.id,e.slug,e.title,e.venue_name,e.starts_at,e.ends_at,e.currency,e.sales_paused,
+              s.price_from,
+              CASE WHEN e.starts_at<=now() THEN 'started'
+                   WHEN e.sales_paused THEN 'paused'
+                   WHEN s.price_from IS NOT NULL THEN 'on_sale'
+                   WHEN s.later THEN 'upcoming'
+                   WHEN s.open THEN 'sold_out' ELSE 'closed' END AS sale_state
+       FROM events e
+       CROSS JOIN LATERAL (
+         SELECT min(price) FILTER (WHERE sale_starts_at<=now() AND sale_ends_at>now()
+                                   AND capacity>held_count+sold_count) AS price_from,
+                bool_or(sale_starts_at>now()) AS later,
+                bool_or(sale_starts_at<=now() AND sale_ends_at>now()) AS open
+         FROM ticket_types WHERE event_id=e.id
+       ) s
+       WHERE e.status='published' AND e.ends_at>now()
+         AND ($1::text='' OR strpos(lower(translate(regexp_replace(
+           normalize(e.title || ' ' || e.venue_name, NFD),'[\u0300-\u036f]', '', 'g'),'đĐ','dd')), $1)>0)
+         AND ($2::timestamptz IS NULL OR e.starts_at >= $2)
+         AND ($3::timestamptz IS NULL OR e.starts_at < $3)
+         AND ($4::uuid IS NULL OR (e.starts_at,e.id) > (SELECT starts_at,id FROM events WHERE id=$4 AND status='published'))
+         AND (NOT $5::boolean OR (e.starts_at>now() AND NOT e.sales_paused AND s.price_from IS NOT NULL))
+       ORDER BY e.starts_at,e.id LIMIT $6`,
+      [search, start, end, after ?? null, available === 'true', Number(limit)],
+    );
   }
   async get(id: string) {
     if (!uuid.test(id)) throw new BadRequestException('Invalid event ID');
-    const rows = await this.db.query("SELECT id,slug,title,description,venue_name,starts_at,ends_at,currency FROM events WHERE id=$1 AND status='published'", [id]);
+    const rows = await this.db.query("SELECT id,slug,title,description,venue_name,starts_at,ends_at,currency,sales_paused,now() AS server_time FROM events WHERE id=$1 AND status='published'", [id]);
     if (!rows[0]) throw new NotFoundException('Event not found');
     const ticketTypes = await this.db.query('SELECT id,name,price,capacity-held_count-sold_count AS available,sale_starts_at,sale_ends_at FROM ticket_types WHERE event_id=$1 ORDER BY price', [id]);
     return { ...rows[0], ticketTypes };
   }
   async mine(actor: Actor) {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
-    return this.db.query('SELECT id,title,status,starts_at,venue_name FROM events WHERE organizer_id=$1 OR $2=$3 ORDER BY created_at DESC', [actor.id, actor.role, 'ADMIN']);
+    return this.db.query('SELECT id,title,status,starts_at,venue_name,sales_paused FROM events WHERE organizer_id=$1 OR $2=$3 ORDER BY created_at DESC', [actor.id, actor.role, 'ADMIN']);
   }
   async create(actor: Actor, input: unknown) {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
@@ -56,19 +91,48 @@ export class EventsService {
     const starts = date(body.saleStartsAt, 'saleStartsAt');
     const ends = date(body.saleEndsAt, 'saleEndsAt');
     if (capacity === 0 || ends <= starts) throw new BadRequestException('Invalid ticket sale');
-    const event = await this.owned(actor, eventId);
-    if (event.status !== 'draft') throw new BadRequestException('Ticket classes can only be added to draft events');
-    const rows = await this.db.query('INSERT INTO ticket_types(event_id,name,price,capacity,sale_starts_at,sale_ends_at) VALUES ($1,$2,$3,$4,$5,$6) RETURNING *', [eventId, name, price, capacity, starts, ends]);
-    return rows[0];
+    return this.db.transaction(async (manager) => {
+      const event = await this.owned(actor, eventId, manager, true);
+      if (event.status !== 'draft') throw new BadRequestException('Ticket classes can only be added to draft events');
+      if (starts >= event.starts_at) throw new BadRequestException('Cần mở bán trước giờ diễn ra sự kiện.');
+      const [ticket] = await manager.query(
+        `INSERT INTO ticket_types(event_id,name,price,capacity,sale_starts_at,sale_ends_at)
+         VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT (event_id,name) DO NOTHING RETURNING *`,
+        [eventId, name, price, capacity, starts, ends],
+      );
+      if (!ticket) throw new ConflictException('Hạng vé này đã tồn tại.');
+      return ticket;
+    });
   }
+
   async publish(actor: Actor, id: string) {
-    const event = await this.owned(actor, id);
-    if (event.status !== 'draft') throw new BadRequestException('Event is not a draft');
-    const rows = await this.db.query('UPDATE events SET status=$2,updated_at=now() WHERE id=$1 AND EXISTS(SELECT 1 FROM ticket_types WHERE event_id=$1) RETURNING *', [id, 'published']);
-    const updated = Array.isArray(rows[0]) ? rows[0][0] : rows[0];
-    if (!updated) throw new BadRequestException('Add at least one ticket class');
-    return updated;
+    return this.db.transaction(async (manager) => {
+      const event = await this.owned(actor, id, manager, true);
+      if (event.status !== 'draft') throw new BadRequestException('Event is not a draft');
+      const [updated] = await manager.query(
+        `WITH published AS (
+           UPDATE events SET status='published',updated_at=now()
+           WHERE id=$1 AND starts_at>now() AND EXISTS(
+             SELECT 1 FROM ticket_types WHERE event_id=$1 AND sale_ends_at>now())
+           RETURNING *
+         ) SELECT * FROM published`, [id],
+      );
+      if (!updated) throw new BadRequestException('Sự kiện cần có hạng vé còn thời gian mở bán và chưa bắt đầu.');
+      return updated;
+    });
   }
+
+  async sales(actor: Actor, id: string, input: unknown) {
+    const { paused } = fields(input);
+    if (typeof paused !== 'boolean') throw new BadRequestException('Invalid sales state');
+    return this.db.transaction(async (manager) => {
+      const event = await this.owned(actor, id, manager, true);
+      if (event.status !== 'published') throw new ConflictException('Chỉ thay đổi mở bán cho sự kiện đã công bố.');
+      await manager.query('UPDATE events SET sales_paused=$2, updated_at=now() WHERE id=$1', [id, paused]);
+      return { sales_paused: paused };
+    });
+  }
+
   async checkIn(actor: Actor, id: string, input: unknown) {
     return this.db.transaction(async (manager) => {
       const event = await this.owned(actor, id, manager);
@@ -98,14 +162,24 @@ export class EventsService {
     });
   }
 
-  async operations(actor: Actor, id: string, status?: string, page = '1') {
+  private orders(manager: EntityManager, id: string, status?: string, limit?: number, offset = 0) {
     if (status !== undefined && !['held', 'confirmed', 'expired', 'cancelled'].includes(status)) {
       throw new BadRequestException('Invalid booking status');
     }
+    return manager.query(
+      `SELECT b.id, b.status, b.total_amount, b.currency, b.created_at,
+              (SELECT sum(i.quantity)::int FROM booking_items i WHERE i.booking_id = b.id) AS quantity
+       FROM bookings b WHERE b.event_id = $1 AND ($2::text IS NULL OR b.status = $2)
+       ORDER BY b.created_at DESC, b.id DESC LIMIT $3 OFFSET $4`,
+      [id, status ?? null, limit ?? null, offset],
+    );
+  }
+
+  async operations(actor: Actor, id: string, status?: string, page = '1') {
     if (typeof page !== 'string' || !/^[1-9]\d{0,6}$/.test(page)) throw new BadRequestException('Invalid page');
     const pageSize = 20;
     return this.db.transaction('REPEATABLE READ', async (manager) => {
-      await this.owned(actor, id, manager);
+      const event = await this.owned(actor, id, manager);
       const ticketTypes = await manager.query(
         `SELECT tt.id, tt.name, tt.capacity, tt.held_count, tt.sold_count,
                 tt.capacity - tt.held_count - tt.sold_count AS available,
@@ -113,21 +187,38 @@ export class EventsService {
                  WHERE i.ticket_type_id = tt.id AND t.status = 'used') AS used_count
          FROM ticket_types tt WHERE tt.event_id = $1 ORDER BY tt.price, tt.name`, [id],
       );
-      const orders = await manager.query(
-        `SELECT b.id, b.status, b.total_amount, b.currency, b.created_at,
-                (SELECT sum(i.quantity)::int FROM booking_items i WHERE i.booking_id = b.id) AS quantity
-         FROM bookings b WHERE b.event_id = $1 AND ($2::text IS NULL OR b.status = $2)
-         ORDER BY b.created_at DESC, b.id DESC LIMIT $3 OFFSET $4`,
-        [id, status ?? null, pageSize + 1, (Number(page) - 1) * pageSize],
-      );
-      return { ticketTypes, orders: orders.slice(0, pageSize), hasNext: orders.length > pageSize };
+      const orders = await this.orders(manager, id, status, pageSize + 1, (Number(page) - 1) * pageSize);
+      return { sales_paused: event.sales_paused, ticketTypes, orders: orders.slice(0, pageSize), hasNext: orders.length > pageSize };
     });
   }
 
-  private async owned(actor: Actor, id: string, manager = this.db.manager): Promise<{ status: string }> {
+  async exportOrders(actor: Actor, id: string, status?: string) {
+    return this.db.transaction('REPEATABLE READ', async (manager) => {
+      await this.owned(actor, id, manager);
+      const orders = await this.orders(manager, id, status);
+      const counts: { booking_id: string; used: number }[] = await manager.query(
+        `SELECT i.booking_id, count(*)::int AS used
+         FROM booking_items i JOIN tickets t ON t.booking_item_id=i.id
+         WHERE i.event_id=$1 AND t.status='used' GROUP BY i.booking_id`, [id],
+      );
+      const used = new Map(counts.map(row => [row.booking_id, row.used]));
+      const lines = ['order_id,created_at_utc,status,quantity,checked_in,total_amount,currency'];
+      for (const order of orders) {
+        const currency = /^[A-Z]{3}$/.test(order.currency) ? order.currency : '';
+        lines.push([order.id, order.created_at.toISOString(), order.status, order.quantity,
+          used.get(order.id) ?? 0, order.total_amount, currency].join(','));
+      }
+      return lines.join('\r\n') + '\r\n';
+    });
+  }
+
+  private async owned(actor: Actor, id: string, manager: EntityManager, write = false):
+    Promise<{ status: string; starts_at: Date; sales_paused: boolean }> {
     if (actor.role === 'CUSTOMER') throw new ForbiddenException();
     if (!uuid.test(id)) throw new BadRequestException('Invalid event ID');
-    const rows = await manager.query('SELECT organizer_id,status FROM events WHERE id=$1 FOR SHARE', [id]);
+    const rows = await manager.query(
+      `SELECT organizer_id,status,starts_at,sales_paused FROM events WHERE id=$1 FOR ${write ? 'UPDATE' : 'SHARE'}`, [id],
+    );
     if (!rows[0]) throw new NotFoundException('Event not found');
     if (actor.role !== 'ADMIN' && rows[0].organizer_id !== actor.id) throw new ForbiddenException();
     return rows[0];
@@ -137,11 +228,22 @@ export class EventsService {
 @Controller('api/events')
 export class EventsController {
   constructor(private readonly events: EventsService) {}
-  @Get() list() { return this.events.list(); }
+  @Get() list(@Query() query: Record<string, unknown>) { return this.events.list(query); }
   @Get('mine') @UseGuards(AuthGuard) mine(@Req() request: AuthRequest) { return this.events.mine(request.actor); }
+  @Get(':id/orders.csv') @UseGuards(AuthGuard)
+  @Header('Content-Type', 'text/csv; charset=utf-8')
+  @Header('Content-Disposition', 'attachment; filename="orders.csv"')
+  @Header('Cache-Control', 'private, no-store')
+  exportOrders(@Req() request: AuthRequest, @Param('id') id: string, @Query('status') status?: string) {
+    return this.events.exportOrders(request.actor, id, status);
+  }
   @Get(':id/operations') @UseGuards(AuthGuard)
   operations(@Req() request: AuthRequest, @Param('id') id: string, @Query('status') status?: string, @Query('page') page?: string) {
     return this.events.operations(request.actor, id, status, page);
+  }
+  @Post(':id/sales') @HttpCode(200) @UseGuards(AuthGuard)
+  sales(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {
+    return this.events.sales(request.actor, id, body);
   }
   @Post(':id/check-in') @HttpCode(200) @UseGuards(AuthGuard)
   checkIn(@Req() request: AuthRequest, @Param('id') id: string, @Body() body: unknown) {

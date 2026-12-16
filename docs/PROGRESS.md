@@ -1,5 +1,11 @@
 ﻿# Tiến độ EventHub
 
+## 17/12/2026 · Khám phá sự kiện và điều khiển bán vé
+
+- Tìm theo tên hoặc địa điểm không cần dấu tiếng Việt, lọc thời gian và tình trạng còn vé, phân trang theo giờ bắt đầu và ID. Ứng dụng hiển thị giá còn bán và tổng tiền trước khi giữ vé.
+- Khách có thể hủy giữ chỗ. Ban tổ chức có thể tạm dừng nhận đơn mới, mở lại và tải CSV theo bộ lọc. Đơn đang giữ tiếp tục được thanh toán giả lập trong thời hạn. Chạy migration `EventSales1797465601000` trước khi dùng.
+- Đã kiểm tra trên PostgreSQL 19 riêng với dữ liệu mẫu. Backend build, lint và 10 e2e qua. Frontend build và lint, mobile typecheck, lint và Expo web export qua. Chrome đã kiểm tra tìm không dấu, tạm dừng và mở lại, hủy giữ chỗ, thanh toán, QR và nội dung CSV. Chưa kiểm tra trên thiết bị thật.
+
 ## 17/12/2026 · Soát vé trực tuyến
 
 - Web cho phép chủ sự kiện và ADMIN quét QR hoặc nhập mã, xem số vé theo hạng và lọc đơn theo trạng thái. PostgreSQL ghi người soát và thời điểm dùng vé. Mobile hiển thị đếm ngược theo giờ máy chủ, QR từng vé sau thanh toán giả lập và trạng thái đã dùng.

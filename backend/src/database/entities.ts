@@ -21,6 +21,7 @@ export class Event {
   @Column({ type: 'timestamptz' }) starts_at!: Date;
   @Column({ type: 'timestamptz' }) ends_at!: Date;
   @Column({ type: 'varchar', length: 16, default: 'draft' }) status!: 'draft' | 'published' | 'cancelled';
+  @Column({ type: 'boolean', default: false }) sales_paused!: boolean;
   @Column({ type: 'char', length: 3, default: 'VND' }) currency!: string;
   @Column({ type: 'timestamptz', default: () => 'now()' }) created_at!: Date;
   @Column({ type: 'timestamptz', default: () => 'now()' }) updated_at!: Date;
